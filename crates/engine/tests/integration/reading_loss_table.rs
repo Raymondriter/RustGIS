@@ -17,6 +17,7 @@ use super::never_silent_reading::{Case, Expect, cases, check, raised, read, read
 use super::read_routes::crash_text;
 use super::reading_loss_gdal;
 use rustgis_engine::data::loss::LossCode::{self, *};
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 
 /// What reading does with something a format holds.
@@ -78,6 +79,7 @@ const TABLE: &[(&str, &str, Does, Check)] = &[
     ("Shapefile", "a companion file under two spellings", Loses(DroppedShapefileCompanion), Unchecked(CASE)),
     ("Shapefile", "shapes with no place in longitude/latitude", Loses(DroppedGeometry), Gdal(&["Shapefile: a shape with no place in longitude/latitude"])),
     ("Shapefile", "a .shx that can't be followed, so shapes are paired with rows in file order", Loses(AssumedShapefileOrder), Gdal(&["Shapefile: a .shx that isn't one"])),
+    ("Shapefile", "memo and binary columns", Loses(DroppedColumn), Cases(&["Shapefile: a memo column"])),
     ("Shapefile", "a layer of a zip past the whole-read budget, beside layers that are read", Loses(DroppedOverLimit), Unchecked(BUDGET)),
     ("FileGDB", "heights or measures", Loses(DroppedZm), Cases(&["FileGDB: a height"])),
     ("FileGDB", "curved segments", Loses(ApproximatedCurve), Gdal(&["FileGDB: a curved segment"])),
@@ -154,7 +156,7 @@ const SOURCES: &[(&str, (&str, &str), &[&str])] = &[
     ("Shapefile", data_src!("source/shp/index.rs"), &[]),
     ("Shapefile", data_src!("dbf.rs"), &[]),
     ("Shapefile", data_src!("io.rs"), &["read_shapefile_readers_with_encoding", "shapefile_crs", "kept_unplaced_note", "nonfinite_note"]),
-    ("Shapefile", data_src!("source/mod.rs"), &["unread_dates_note", "null_text_note", "not_utf8_note"]),
+    ("Shapefile", data_src!("source/mod.rs"), &["columns_note", "unread_dates_note", "null_text_note", "not_utf8_note"]),
     ("Shapefile", data_src!("sidecar.rs"), &["duplicates_read_note", "record_order_note"]),
     ("Shapefile", data_src!("loss.rs"), &["count_infinite_zm"]),
     ("FileGDB", data_src!("filegdb.rs"), &[]),
@@ -298,7 +300,7 @@ fn check_row(dir: &std::path::Path, row: &str, does: Does, c: &Case) -> Vec<Stri
                     let held = |ds: &rustgis_engine::data::Dataset| {
                         ds.features
                             .rows()
-                            .map(|r| (r.zm().cloned(), r.to_feature().into_parts()))
+                            .map(|r| (r.zm().map(Cow::into_owned), r.to_feature().into_parts()))
                             .map(|(zm, (_, g, a))| (g, zm, a))
                             .collect::<Vec<_>>()
                     };

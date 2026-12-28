@@ -1375,7 +1375,7 @@ fn package_map(
             }
             for row in 0..l.dataset.features.len() {
                 if let Some(g) = l.dataset.features.geometry(row) {
-                    let (simple, said) = rustgis_analysis::simplify_geometry(g, tol * 111_320.0);
+                    let (simple, said) = rustgis_analysis::simplify_geometry(&g, tol * 111_320.0);
                     notes.add(&said);
                     l.dataset.features.set_geometry(row, Some(simple), &mut drops);
                 }
@@ -1561,19 +1561,6 @@ pub(crate) struct PreparedTaskSql {
     pub(crate) task_name: String,
     pub(crate) selected_steps: Vec<(usize, TaskStep)>,
     pub(crate) steps: std::collections::VecDeque<(usize, super::layer::PreparedSql)>,
-}
-
-/// Whether `task.run` with `p` resolves to a task whose selected steps invoke `project.restore`
-/// (directly or via `script.run`).
-pub(crate) fn task_restores_checkpoint(s: &Session, p: &Value) -> bool {
-    let Ok((_, steps)) = selected_task_steps(s, p) else { return false };
-    steps.iter().any(|(_, st)| {
-        st.command == "project.restore"
-            || (st.command == "script.run"
-                && st.params.get("script").and_then(Value::as_str).is_some_and(|lines| {
-                    lines.lines().filter_map(crate::parameters::script_line).any(|l| l.is_ok_and(|(id, _)| id == "project.restore"))
-                }))
-    })
 }
 
 /// Resolves the task and selected steps (either one `"step"` or all steps) for `task.run` (#4846).
@@ -2138,7 +2125,7 @@ fn placed_extent(ds: &Dataset, to: &rustgis_data::raster::Reprojection) -> Resul
         if row.is_multiple_of(256) {
             rustgis_data::progress::check().map_err(|e| e.to_string())?;
         }
-        match Dataset::geometry_to_lonlat_by(to, g) {
+        match Dataset::geometry_to_lonlat_by(to, &g) {
             Ok(g) => g.for_each_coord(|c| {
                 if c.is_finite() {
                     kept.expand(c);
@@ -2215,7 +2202,7 @@ fn layer_mesh(s: &Session, p: &Value, keep_lines: bool, out: Output<'_>) -> Resu
         let Some(g) = ft.geometry().filter(|_| rows.get(row) == Some(&true)) else { continue };
         // Placed from longitude/latitude, whatever system the layer holds its coordinates in.
         // One with a place that can't be given there is left out, and counted.
-        let Ok(g) = rustgis_data::Dataset::geometry_to_lonlat_by(&to, g) else {
+        let Ok(g) = rustgis_data::Dataset::geometry_to_lonlat_by(&to, &g) else {
             mesh.unplaced += 1;
             continue;
         };

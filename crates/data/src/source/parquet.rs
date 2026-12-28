@@ -59,9 +59,6 @@ const PEEK_BYTES: usize = 1 << 20;
 /// The most paths [`ParquetSource::with_columns`] takes; it says the ones past them left out.
 pub const MAX_COLUMNS: usize = 64;
 
-/// What the notice of top-level columns not read as fields says of one, then of several.
-const LEFT_OUT: [&str; 2] = ["of a type RustGIS has no field for was left out", "of types RustGIS has no field for were left out"];
-
 /// The least [`max_decoded_bytes`] allows, and its limit in the browser.
 const DECODED_FLOOR: usize = if cfg!(target_arch = "wasm32") { 128 << 20 } else { 512 << 20 };
 /// The most [`max_decoded_bytes`] allows, however much the computer has.
@@ -310,7 +307,7 @@ impl ParquetSource {
         let md = reader.metadata();
         let schema = md.file_metadata().schema_descr();
         let said = rounded_decimals_note(md, &self.info.fields, &self.field_cols);
-        let left_said = super::columns_note(&self.left_out, LEFT_OUT);
+        let left_said = super::columns_note(&self.left_out, super::NO_FIELD_FOR);
         let (mut missing, mut refused) = (Vec::new(), Vec::new());
         // A path asked for twice is read, or said, once.
         let mut seen = std::collections::HashSet::new();
@@ -376,7 +373,7 @@ impl ParquetSource {
                 .push(crate::loss::Note::plain(format!("{n} column{s} asked for {are} in the file: {}{more}", named.join(", "))));
         }
         // A list, map or struct read whole is no longer left out.
-        let left_now = super::columns_note(&self.left_out, LEFT_OUT);
+        let left_now = super::columns_note(&self.left_out, super::NO_FIELD_FOR);
         if left_now != left_said {
             self.info.notes.retain(|n| Some(n) != left_said.as_ref());
             self.info.notes.extend(left_now);
@@ -722,7 +719,7 @@ impl ParquetSource {
             zm_dropped: false,
             crs_block: reproject.vertical(),
         };
-        info.note_columns(&left_out, LEFT_OUT);
+        info.note_columns(&left_out, super::NO_FIELD_FOR);
         if let Some(note) = rounded_decimals_note(md, &info.fields, &field_cols) {
             info.notes.push(note);
         }
@@ -4668,11 +4665,11 @@ pub(crate) trait GroupRows: Sync {
     /// Row `i`, its values as the file takes them.
     fn row(&self, i: usize) -> Option<crate::RowRef<'_>>;
     /// Row `i`'s geometry as the file takes it.
-    fn geometry(&self, i: usize) -> Option<&crate::Geometry> {
+    fn geometry(&self, i: usize) -> Option<Cow<'_, crate::Geometry>> {
         self.row(i).and_then(crate::RowRef::geometry)
     }
     /// The heights and measures of the vertices of row `i`'s geometry as the file takes it.
-    fn held_zm(&self, i: usize) -> Option<&Zm> {
+    fn held_zm(&self, i: usize) -> Option<Cow<'_, Zm>> {
         self.row(i)?.zm()
     }
     /// [`GroupRows::held_zm`] as a file whose geometries have measures only when `measures` holds
@@ -4681,7 +4678,7 @@ pub(crate) trait GroupRows: Sync {
     fn zm(&self, i: usize, measures: bool) -> Option<Cow<'_, Zm>> {
         let zm = self.held_zm(i)?;
         if measures || zm.m().is_none() {
-            return Some(Cow::Borrowed(zm));
+            return Some(zm);
         }
         Zm::new(Some(zm.z()?.to_vec()), None).ok().map(Cow::Owned)
     }
@@ -4808,9 +4805,9 @@ fn write_groups_on<W: std::io::Write + Send>(
     feed(true, &mut |rows| {
         crate::progress::step(rows.len())?;
         for (i, g) in (0..rows.len()).filter_map(|i| Some((i, rows.geometry(i)?))) {
-            rows.check_zm(i, g)?;
+            rows.check_zm(i, &g)?;
             let zm = rows.zm(i, native);
-            let t = wkb_type_code_with(g, zm.as_deref());
+            let t = wkb_type_code_with(&g, zm.as_deref());
             if !types.contains(&t) {
                 types.push(t);
             }
@@ -4948,14 +4945,14 @@ impl GroupWriter<'_> {
             Part::Geometry => {
                 let (vals, defs) = levels((0..rows.len()).map(|i| {
                     let zm = rows.zm(i, self.native);
-                    rows.geometry(i).map(|g| ByteArray::from(wkb::encode_with(g, zm.as_deref())))
+                    rows.geometry(i).map(|g| ByteArray::from(wkb::encode_with(&g, zm.as_deref())))
                 }));
                 let (bytes, mut closed) =
                     self.column(0, &mut |c| c.typed::<ByteArrayType>().write_batch(&vals, Some(&defs), None).map(drop))?;
                 if self.native {
                     let stats = Box::new(geo_statistics((0..rows.len()).filter_map(|i| {
                         let (g, zm) = (rows.geometry(i)?, rows.zm(i, true));
-                        let code = wkb_type_code_with(g, zm.as_deref());
+                        let code = wkb_type_code_with(&g, zm.as_deref());
                         Some((g, zm, code))
                     })));
                     closed.metadata = closed.metadata.into_builder().set_geo_statistics(stats).build().map_err(err)?;
@@ -5104,15 +5101,15 @@ pub(crate) fn encode_columns(
 /// as it is closed: the `parquet` crate leaves them to an accumulator built only with its `geospatial`
 /// feature or registered once for the whole process, which whatever writes a GEOMETRY column first
 /// would fix.
-pub(crate) fn geo_statistics<'g>(
-    geometries: impl Iterator<Item = (&'g crate::Geometry, Option<Cow<'g, Zm>>, i32)>,
+pub(crate) fn geo_statistics<'g, G: std::borrow::Borrow<crate::Geometry>>(
+    geometries: impl Iterator<Item = (G, Option<Cow<'g, Zm>>, i32)>,
 ) -> parquet::geospatial::statistics::GeospatialStatistics {
     use parquet::geospatial::{bounding_box::BoundingBox, statistics::GeospatialStatistics};
     let mut extent = Extent::EMPTY;
     let mut types: Vec<i32> = Vec::new();
     let (mut heights, mut measures) = (Range::default(), Range::default());
     for (g, zm, code) in geometries {
-        extent = extent.union(&g.extent());
+        extent = extent.union(&g.borrow().extent());
         heights.add(zm.as_deref().and_then(Zm::z));
         measures.add(zm.as_deref().and_then(Zm::m));
         if !types.contains(&code) {
@@ -5342,7 +5339,7 @@ mod tests {
             ds.push(Some(Geometry::Polygon(vec![vec![ring(i)]])), vec![Value::Text(format!("polygon {i}"))]);
         }
         (ds.held_in, ds.crs) = (utm, Some(utm));
-        let per_row = ds.features.row(0).map_or(0, |r| group_row_bytes(r, r.geometry(), &[0], 1));
+        let per_row = ds.features.row(0).map_or(0, |r| group_row_bytes(r, r.geometry().as_deref(), &[0], 1));
         let to = utm.to(Crs::LonLat).unwrap();
         let (copy, left_out) = crate::io::project_leaving_out(&ds, Crs::LonLat).unwrap();
         assert_eq!(left_out, 1);

@@ -18,6 +18,7 @@
 use rustgis_engine::data::loss::LossCode;
 use rustgis_engine::{Project, Session};
 use serde_json::json;
+use std::borrow::Cow;
 
 /// What reading a case's lossy file does.
 #[derive(Clone, Copy, PartialEq)]
@@ -188,6 +189,16 @@ fn landxml(content: &str) -> String {
 /// A zipped Shapefile of one point whose text field `NAME` holds these bytes. It names no
 /// encoding: it has no `.cpg`, and its `.dbf` no language driver.
 fn shapefile_zip(name: &[u8]) -> Vec<u8> {
+    shapefile_zip_of(name, b'C')
+}
+
+/// [`shapefile_zip`], with `NAME` a memo: its bytes are the memo's place in a `.dbt`.
+fn shapefile_memo_zip(name: &[u8]) -> Vec<u8> {
+    shapefile_zip_of(name, b'M')
+}
+
+/// [`shapefile_zip`], with `NAME` of this dBASE type.
+fn shapefile_zip_of(name: &[u8], ty: u8) -> Vec<u8> {
     use rustgis_engine::data::{Coord, Dataset, Field, FieldType, Geometry, GeometryType, Value, io};
     // Written as a placeholder of the same length, which the bytes then replace in the `.dbf`.
     let holder = "A".repeat(name.len());
@@ -200,6 +211,8 @@ fn shapefile_zip(name: &[u8]) -> Vec<u8> {
         }
         if ext == "dbf" {
             bytes[29] = 0;
+            // The first column's type, after the header's 32 bytes and the name's 11.
+            bytes[43] = ty;
             let at = bytes.windows(holder.len()).position(|w| w == holder.as_bytes()).unwrap();
             bytes[at..at + name.len()].copy_from_slice(name);
         }
@@ -767,6 +780,13 @@ pub(super) fn cases(fixture_dir: &std::path::Path) -> Vec<Case> {
             shapefile_zip(b"\xbb\x4f\xa5\x5f101"),
             Imported("text value isn't valid UTF-8"),
         ),
+        case(
+            "Shapefile: a memo column",
+            "a.zip",
+            shapefile_zip(b"0000000001"),
+            shapefile_memo_zip(b"0000000001"),
+            Expect::Classified(LossCode::DroppedColumn, "1 column isn't read: its values are empty: NAME (memo)"),
+        ),
     ];
 
     out.extend([
@@ -1107,8 +1127,9 @@ fn the_flatgeobuf_case_keeps_its_height() {
     let case = all.iter().find(|c| c.name == "FlatGeobuf: a height").unwrap();
     let mut kept = None;
     read_keeping(&root.join("case"), case.file, &case.lossy, &case.beside[1], &mut kept).unwrap().unwrap();
-    let held =
-        |ds: &rustgis_engine::data::Dataset| ds.features.rows().map(|r| (r.geometry().cloned(), r.zm().cloned())).collect::<Vec<_>>();
+    let held = |ds: &rustgis_engine::data::Dataset| {
+        ds.features.rows().map(|r| (r.geometry().map(Cow::into_owned), r.zm().map(Cow::into_owned))).collect::<Vec<_>>()
+    };
     assert_eq!(held(&kept.unwrap()), held(&raised()));
     let _ = std::fs::remove_dir_all(root);
 }
@@ -1343,7 +1364,7 @@ fn check_feature_pbf(ds: &rustgis_engine::data::Dataset, content: &[u8]) -> std:
     if ds.geometry_type != GeometryType::Point
         || ds.fields != [Field::new("id", FieldType::Integer), Field::new("name", FieldType::Text)]
         || ds.features.len() != 1
-        || ds.features.zm(0) != zm.as_ref()
+        || ds.features.zm(0).as_deref() != zm.as_ref()
         || ds.features[0].id != 1
         || ds.features[0].geometry != Some(Geometry::Point(Coord::new(11.5, 17.5)))
         || ds.features[0].attrs != [Value::Int(7), Value::Text("Place".into())]
