@@ -159,9 +159,9 @@ pub struct RasterLayer {
     /// What reading its pixels lost has been said (see [`RasterLayer::pixels_unsaid`]).
     #[serde(skip)]
     pixels_said: bool,
-    /// Why it couldn't be read in place has been said (see [`RasterLayer::error_unsaid`]).
+    /// Why it couldn't be read in place, as last said (see [`RasterLayer::error_unsaid`]).
     #[serde(skip)]
-    error_said: bool,
+    error_said: Option<String>,
     /// Its last read was started without waiting ([`RasterLayer::begin_reload`]) and lands later:
     /// its failure is said as one read in place is ([`RasterLayer::error_unsaid`]). Cleared as
     /// another read starts.
@@ -691,7 +691,7 @@ impl RasterLayer {
         self.new_rgb = NewRgb::Inactive;
         self.look = None;
         self.pixels_said = false;
-        self.error_said = false;
+        self.error_said = None;
         self.background = false;
         self.whole_fallback = None;
         self.read_inputs = None;
@@ -794,7 +794,7 @@ impl RasterLayer {
             restyle: false,
             look: None,
             pixels_said: false,
-            error_said: false,
+            error_said: None,
             background: false,
             read_inputs: None,
             landed_inputs: None,
@@ -873,7 +873,7 @@ impl RasterLayer {
             restyle: false,
             look: None,
             pixels_said: false,
-            error_said: false,
+            error_said: None,
             background: false,
             read_inputs: None,
             landed_inputs: None,
@@ -955,7 +955,7 @@ impl RasterLayer {
             restyle: false,
             look: None,
             pixels_said: false,
-            error_said: false,
+            error_said: None,
             background: false,
             read_inputs: None,
             landed_inputs: None,
@@ -1041,7 +1041,7 @@ impl RasterLayer {
             restyle: true,
             look: None,
             pixels_said: false,
-            error_said: false,
+            error_said: None,
             background: false,
             read_inputs: None,
             landed_inputs: None,
@@ -1111,7 +1111,7 @@ impl RasterLayer {
             self.landed_inputs.get_or_insert((inputs.id, Err(why.clone())));
         }
         self.error = Some(why);
-        self.error_said = false;
+        self.error_said = None;
         self.failed_at = None;
     }
 
@@ -1429,7 +1429,7 @@ impl RasterLayer {
                 }
                 Err(e) => {
                     self.error = Some(e.clone());
-                    self.error_said = false;
+                    self.error_said = None;
                     return Err(e);
                 }
                 Ok(()) => return Ok(()),
@@ -1711,12 +1711,20 @@ impl RasterLayer {
     /// the first time it is asked for after the read failed or was cancelled, so it is said once (a
     /// project, an import or the browser read it after adding it). A read waited for says its own.
     pub fn error_unsaid(&mut self) -> Option<String> {
-        if !(self.reads_in_place() || self.background) || self.error_said {
+        if !(self.reads_in_place() || self.background) || self.error_said == self.error {
             return None;
         }
-        let e = self.error.clone()?;
-        self.error_said = true;
-        Some(e)
+        self.error_said.clone_from(&self.error);
+        self.error.clone()
+    }
+
+    /// Keeps the failure `live`, this layer as it was until Undo or a rollback brought this one
+    /// back, has said, so the read this one still waits for, or gave up on, isn't said again for
+    /// failing the same way.
+    pub fn keep_error_said(&mut self, live: &RasterLayer) {
+        if self.error_said.is_none() && self.path == live.path && self.subdataset == live.subdataset {
+            self.error_said.clone_from(&live.error_said);
+        }
     }
 
     /// Installs a completed remote read; each render copy can observe the same shared result.
@@ -1831,14 +1839,15 @@ impl RasterLayer {
                     self.overview_display = Some(OverviewDisplay::Opened);
                 }
                 self.error = None;
+                self.error_said = None;
                 self.kind_refused = false;
                 self.failed_at = None;
                 self.failures = 0;
             }
             Err(error) => {
                 self.keep_preview_tiles();
-                // A read made again that fails as before (see `read_again`) isn't said again.
-                self.error_said = self.error_said && self.error.as_deref() == Some(error.as_str());
+                // A read made again that fails as before (see `read_again`) isn't said again: what
+                // was said is kept to compare with.
                 self.error = Some(error);
                 self.failed_at = Some(Instant::now());
                 self.failures = self.failures.saturating_add(1);

@@ -385,7 +385,7 @@ const TURNED: &str = "turned, it is drawn from its overview, not at the resoluti
 
 /// Whether `rotation` (degrees) turns the raster: anything but a whole number of turns. A hair
 /// either side of none (`-1e-7` as much as `1e-7`) isn't one.
-fn turned(rotation: f64) -> bool {
+pub(crate) fn turned(rotation: f64) -> bool {
     let r = rotation.rem_euclid(360.0);
     r.min(360.0 - r) > 1e-6
 }

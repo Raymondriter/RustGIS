@@ -3759,6 +3759,8 @@ fn render_tilted(
     let mut kept: Vec<(View, (f64, f64), Pixmap)> = Vec::new();
     let last = bands_of.len().saturating_sub(1);
     let _whole = TiltedView::set(view, &bands_of);
+    // Each tile layer's fetch status is the whole view's, not its last band's.
+    let _status = rustgis_tiles::status::frame();
     let (mut attribution, mut tiles_pending, mut tile_errors) = (Vec::<String>::new(), false, Vec::<String>::new());
     let (mut partial, mut pending_in_place) = (Vec::<(u32, String)>::new(), Vec::<u32>::new());
     let mut absences = tile_errors::Bands::default();
@@ -4375,6 +4377,8 @@ fn gpu_turned(
     let mut plain = true;
     let last = bands.len().saturating_sub(1);
     let _whole = TiltedView::set(view, &bands);
+    // Each tile layer's fetch status is the whole view's, not its last band's.
+    let _status = rustgis_tiles::status::frame();
     // Each band's frame cuts its layers into tiles of its own ground, the bands sharing the
     // scene's budget (`GpuBand`).
     let _held = GpuBandHeld::hold();
@@ -7320,6 +7324,10 @@ fn draw_frame_attempt(
                     Some(g) => raster::Place::Globe(g),
                     None => raster::Place::Flat(&flat, &key),
                 };
+                // The turn is the flat map's, about the raster's centre on it.
+                if globe.is_some() && opacity > 0.0 && raster::turned(rl.style.rotation) {
+                    approximations::raster_not_turned(&layer.name);
+                }
                 let stats = rl.masked_stats();
                 let stats = stats.as_ref().map(|s| s.as_slice());
                 // Its cast shadows, sky and texture, never waited for here (an export waits before it draws,
@@ -15599,6 +15607,33 @@ mod tests {
         let _installed = rustgis_data::progress::install(Some(probe.clone()));
         assert!(render_drawing(&mut map, &view).is_err());
         assert_eq!(probe.0.load(Ordering::Relaxed), 128);
+    }
+
+    /// The globe draws a raster without its rotation, and says so; a flat map turns it, and a
+    /// raster with no turn has nothing to say.
+    #[test]
+    fn a_turned_raster_on_the_globe_is_said_to_be_unturned() {
+        use rustgis_data::loss::LossCode;
+        let r = crate::testing::grid(rustgis_data::raster::Crs::WebMercator, (-150.0, 150.0), 10.0, (30, 30), |x, _| x).unwrap();
+        let view = View { width: 100.0, height: 100.0, pixels_per_point: 1.0, camera: Camera::new(Coord::new(0.0, 0.0), 5.0), sky: false };
+        for (projection, rotation, said) in [
+            (rustgis_map::Projection::Globe, 30.0, true),
+            (rustgis_map::Projection::Globe, 360.0, false),
+            (rustgis_map::Projection::WebMercator, 30.0, false),
+        ] {
+            let mut map = Map::new("Map");
+            map.basemap = rustgis_map::Basemap::Blank;
+            map.projection = projection.clone();
+            let mut layer = rustgis_map::RasterLayer::from_path(r.clone(), "unused.tif");
+            layer.style.rotation = rotation;
+            map.add_raster("relief", layer);
+            approximations::take();
+            assert!(render(&mut map, &view).is_some());
+            let notes = approximations::take();
+            let told: Vec<_> = notes.iter().filter(|n| n.loss == Some(LossCode::ApproximatedRasterTurn)).collect();
+            assert_eq!(told.len(), usize::from(said), "{projection:?} at {rotation}: {notes:?}");
+            assert!(told.iter().all(|n| n.text.starts_with("relief: ")), "{told:?}");
+        }
     }
 
     #[cfg(not(target_arch = "wasm32"))]

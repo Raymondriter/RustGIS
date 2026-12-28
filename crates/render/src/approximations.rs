@@ -776,6 +776,12 @@ pub(crate) fn hachures_widened(name: &str, asked: f64, drawn: f64) {
     note_loss(format!("{name} hachures spacing"), LossCode::ApproximatedRockHachures, text);
 }
 
+/// Layer `name`'s raster is drawn without its rotation (`raster.rotation`), as the globe draws it.
+pub(crate) fn raster_not_turned(name: &str) {
+    let text = format!("{name}: its rotation isn't drawn on the globe; switch to a flat map to see it turned");
+    note_loss(format!("{name}\0raster not turned"), LossCode::ApproximatedRasterTurn, text);
+}
+
 /// Layer `name`'s rock hachures (#5195) aren't drawn, as its raster is read in place.
 pub(crate) fn hachures_left_out(name: &str) {
     let text = format!("{name}: its rock hachures aren't drawn on a raster read in place; open the file whole to draw them");

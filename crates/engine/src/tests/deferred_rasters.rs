@@ -435,6 +435,27 @@ fn a_raster_file_gone_since_the_project_was_saved_is_said_once() {
     assert!(said[0].starts_with("dem: couldn't be read: "), "{}", said[0]);
 }
 
+/// The failure of a raster read after its project shows is said once, though Undo brings back the
+/// project of a step made while it was still being read (#5183).
+#[test]
+fn a_raster_failure_said_before_undo_isnt_said_again_after_it() {
+    let dir = dir("gone-undo");
+    let (path, tif) = saved_project(&dir);
+    std::fs::remove_file(&tif).unwrap();
+    let mut s = window();
+    s.run("project.open", &json!({"path": path})).unwrap();
+    // A step whose snapshot holds the raster as still being read.
+    let id = s.map().layers.iter().find(|l| l.raster.is_some()).unwrap().id;
+    s.run("layer.rename", &json!({"layer": id, "name": "heights"})).unwrap();
+    frames_until_all_landed(&mut s);
+    assert_eq!(failures(&s).len(), 1);
+    s.undo();
+    frames_until_all_landed(&mut s);
+    s.notice_landed_rasters();
+    let said = failures(&s);
+    assert_eq!(said.len(), 1, "{said:?}");
+}
+
 /// A script whose first line opens a project and whose next reads its raster: no frame lands the
 /// raster between its lines, so the open reads it, waited for, as before #4383.
 #[test]
@@ -1804,6 +1825,29 @@ fn removing_a_pending_raster_records_reason_and_preserves_shared_copy() {
     assert!(s.open_reads.is_empty());
     release.send(()).unwrap();
     frames_until_all_landed(&mut s);
+
+    // Undo brings the layer back with its read still to land: the open waits for it again, a Redo
+    // settles it again, and once back it is listed as it lands (#5183).
+    let mut s = window();
+    let release = open_held(&mut s, &path);
+    let marks = |s: &Session| logged_dem(s).iter().filter_map(|i| i.incomplete.clone()).collect::<Vec<_>>();
+    let waiting = marks(&s);
+    let id = s.map().layers.iter().find(|l| l.raster.is_some()).unwrap().id;
+    s.run("layer.remove", &json!({"layer": id})).unwrap();
+    let removed = marks(&s);
+    assert_ne!(removed, waiting);
+    for _ in 0..2 {
+        s.undo();
+        assert_eq!(marks(&s), waiting);
+        s.redo();
+        assert_eq!(marks(&s), removed);
+    }
+    s.undo();
+    release.send(()).unwrap();
+    frames_until_all_landed(&mut s);
+    let named = logged_dem(&s);
+    assert!(named.iter().any(|i| i.size.is_some()) && named.iter().all(|i| i.incomplete.is_none()), "{named:?}");
+    assert!(s.open_reads.is_empty() && s.left_open_reads.is_empty());
 
     // Duplicating a map shares the pending read id; removing one copy must not settle it while the
     // surviving copy still owns it.
