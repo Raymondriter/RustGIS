@@ -626,7 +626,7 @@ fn sources(copy: &mut Session, of: impl Fn(u64) -> bool) -> impl Iterator<Item =
 ///
 /// A layer whose source had failed before is missing from the picture of a map it `draws` (their
 /// instances), and is reported; one of another map only if it fails as the file is made.
-pub(crate) fn on_a_copy(
+pub(crate) fn copied_export(
     s: &Session,
     p: &Value,
     draws: &[u64],
@@ -653,7 +653,12 @@ pub(crate) fn on_a_copy(
         for (_, source) in sources(&mut copy, |_| true).filter(|(instance, _)| failed_before.contains(instance)) {
             source.error = None;
         }
-        let mut wrote = drawn(&copy.project.maps, Vec::new(), written, path)?;
+        let mut wrote = drawn(&copy.project.maps, Vec::new(), written, path).inspect_err(|_| {
+            // Cancelled: nothing it said is said.
+            for (_, source) in sources(&mut copy, |_| true) {
+                source.unsay_opening();
+            }
+        })?;
         wrote.notes.extend(notes);
         wrote.refused_notes.extend(said.iter().map(|n| rustgis_data::loss::Note { loss: n.loss(), text: n.text.clone(), tally: None }));
         // The files of tile layers whose headers' losses it said: not said again as the map shows them.
@@ -671,7 +676,7 @@ pub(crate) fn on_a_copy(
             .maps
             .iter()
             .flat_map(|m| &m.layers)
-            .filter_map(|l| Some((l.instance_id(), l.raster.clone().filter(|r| r.has_said_reading())?)))
+            .filter_map(|l| Some((l.instance_id(), l.raster.as_ref().filter(|r| r.has_said_reading())?.clone())))
             .collect();
         // And the streamed layers whose reads' losses it said.
         let streamed: Vec<_> = sources(&mut copy, |_| true)
@@ -688,27 +693,28 @@ pub(crate) fn on_a_copy(
                 }
                 s.relay_notice(notice);
             }
+            // Of a file that failed too: what is said above is said once.
+            for (map, tile, files) in headers {
+                let live = s.project.maps.iter_mut().filter(|m| m.instance_id() == map).flat_map(|m| &mut m.tiles);
+                for t in live.filter(|t| t.instance_id() == tile) {
+                    for file in files.iter().filter(|f| !t.headers_said.contains(*f)).cloned().collect::<Vec<_>>() {
+                        t.headers_said.push(file);
+                    }
+                }
+            }
+            for (instance, copied) in streamed {
+                let live = s.project.maps.iter_mut().flat_map(|m| &mut m.layers).find(|l| l.instance_id() == instance);
+                if let Some(source) = live.and_then(|l| l.source.as_mut()) {
+                    source.read_notes_said_by(&copied);
+                }
+            }
+            for (instance, copied) in rasters {
+                let live = s.project.maps.iter_mut().flat_map(|m| &mut m.layers).find(|l| l.instance_id() == instance);
+                if let Some(raster) = live.and_then(|l| l.raster.as_mut()) {
+                    raster.reading_said_by(&copied);
+                }
+            }
             if ok {
-                for (map, tile, files) in headers {
-                    let live = s.project.maps.iter_mut().filter(|m| m.instance_id() == map).flat_map(|m| &mut m.tiles);
-                    for t in live.filter(|t| t.instance_id() == tile) {
-                        for file in files.iter().filter(|f| !t.headers_said.contains(*f)).cloned().collect::<Vec<_>>() {
-                            t.headers_said.push(file);
-                        }
-                    }
-                }
-                for (instance, copied) in streamed {
-                    let live = s.project.maps.iter_mut().flat_map(|m| &mut m.layers).find(|l| l.instance_id() == instance);
-                    if let Some(source) = live.and_then(|l| l.source.as_mut()) {
-                        source.read_notes_said_by(&copied);
-                    }
-                }
-                for (instance, copied) in rasters {
-                    let live = s.project.maps.iter_mut().flat_map(|m| &mut m.layers).find(|l| l.instance_id() == instance);
-                    if let Some(raster) = live.and_then(|l| l.raster.as_mut()) {
-                        raster.reading_said_by(&copied);
-                    }
-                }
                 // What landed on the map meanwhile is said with the file, as a command says it.
                 s.notice_landed_rasters();
                 s.retain_written_notices(mark);

@@ -1995,7 +1995,7 @@ fn export_3d_work(s: &Session, p: &Value) -> Result<super::exports::Work, String
         Some(format) if format.eq_ignore_ascii_case("obj") => false,
         Some(_) => return Err("format is obj or stl".into()),
     };
-    super::exports::on_a_copy(s, p, &[], move |s, p, out| {
+    super::exports::copied_export(s, p, &[], move |s, p, out| {
         let path = out.path;
         let (bytes, answer, notes) = if stl {
             let (bytes, report, notes) = stl_bytes(s, p, out)?;
@@ -2715,7 +2715,14 @@ pub fn saves(s: &Session, command: &str, p: &Value) -> Vec<u64> {
     match command {
         "map.save" => saved_map(s, p).map(|m| vec![m.instance_id()]).unwrap_or_default(),
         "layer.save" if super::group_file::saves_group(p) => super::group_file::saved_ids(s, p)
-            .map(|(layers, groups)| groups.into_iter().map(u64::from).chain(layers.into_iter().filter_map(layer)).collect())
+            .map(|(layers, groups)| {
+                // A group read from a file is told by its id alone, one added since by its instance too.
+                let instances = s.map().group_instances();
+                let mut saved = vec![groups.len() as u64];
+                saved.extend(groups.iter().flat_map(|g| [u64::from(*g), instances.get(g).copied().unwrap_or_default()]));
+                saved.extend(layers.into_iter().filter_map(layer));
+                saved
+            })
             .unwrap_or_default(),
         "layer.save" | "share.export3d" | "imagery.hostedImagery" | "imagery.mesh" => {
             s.layer_id(p).ok().and_then(layer).into_iter().collect()
@@ -2906,9 +2913,9 @@ fn item_output_within(
 }
 
 /// The work of a command that saves an item holding layers' features, which grows with them: made
-/// from a copy of the session ([`super::exports::on_a_copy`]).
+/// from a copy of the session ([`super::exports::copied_export`]).
 fn item_work(s: &Session, kind: &'static str, p: &Value) -> Result<super::exports::Work, String> {
-    super::exports::on_a_copy(s, p, &[], move |s, p, out| {
+    super::exports::copied_export(s, p, &[], move |s, p, out| {
         let (_, bytes, notes) = item_output_within(s, kind, p, out)?;
         let answer = json!({"path": out.path, "bytes": bytes.len()});
         Ok(super::exports::Made { notes, ..super::exports::Made::new(bytes, answer) })

@@ -437,7 +437,7 @@ fn tile_bounds(z: u32, x: u32, y: u32) -> (f64, f64, f64, f64) {
 
 /// Cuts a raster into XYZ web map tiles (PNG, transparent outside the raster).
 fn hosted_work(s: &Session, p: &Value) -> Result<super::exports::Work, String> {
-    super::exports::on_a_copy(s, p, &[], |s, p, out| {
+    super::exports::copied_export(s, p, &[], |s, p, out| {
         let (bytes, mut info) = hosted_within(s, p, out)?;
         info["path"] = json!(out.path);
         Ok(super::exports::Made::new(bytes, info))

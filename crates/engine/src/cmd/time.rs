@@ -353,7 +353,8 @@ pub(crate) fn export_reach(input: &super::InputContext<'_>, p: &Value) -> crate:
     reach
 }
 
-/// Renders every step (or those from `from` to `to`) and writes them as a GIF or a zip of PNGs.
+/// The work that renders every step (or those from `from` to `to`) to a GIF or a zip of PNGs,
+/// written where the export runs.
 fn export_work(s: &Session, p: &Value) -> Result<super::exports::Work, String> {
     // The browser leaves the encoder out ([`frames`]); a phone's file is offered to save.
     if cfg!(target_arch = "wasm32") {
@@ -365,7 +366,7 @@ fn export_work(s: &Session, p: &Value) -> Result<super::exports::Work, String> {
         return Err("path must end in .gif (an animation) or .zip (PNG frames)".into());
     }
     let ExportFrames { steps, width: w, height: h, speed, .. } = export_frames(s.map(), p)?;
-    super::exports::on_a_copy(s, p, &[s.map().instance_id()], move |s, _, out| {
+    super::exports::copied_export(s, p, &[s.map().instance_id()], move |s, _, out| {
         // Its steps keep the view: all frames hold as much of it (#4600).
         let middle = super::share::middle_only(
             "The time animation",

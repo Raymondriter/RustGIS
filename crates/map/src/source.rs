@@ -265,6 +265,10 @@ pub struct SourceLayer {
     /// without saying them leaves them to the live layer.
     #[serde(skip)]
     opening_notes_said: Option<Arc<std::sync::atomic::AtomicBool>>,
+    /// That marker once this one said them, to give back if they reach no one
+    /// ([`SourceLayer::unsay_opening`]).
+    #[serde(skip)]
+    opening_said_here: Option<Arc<std::sync::atomic::AtomicBool>>,
     #[serde(skip)]
     window: Option<Window>,
     /// How positions in the current window relate to positions in the layer.
@@ -1704,6 +1708,7 @@ impl SourceLayer {
             read_note_kinds: _,
             opening_notes: _,
             opening_notes_said: _,
+            opening_said_here: _,
             window: _,
             render_lod: _,
             render_view: _,
@@ -1890,7 +1895,8 @@ impl SourceLayer {
     pub fn take_read_notes(&mut self) -> rustgis_data::loss::Notes {
         let opening = std::mem::take(&mut self.opening_notes);
         let said = self.opening_notes_said.take();
-        if !opening.is_empty() && !said.is_some_and(|said| said.swap(true, Ordering::Relaxed)) {
+        if !opening.is_empty() && !said.as_ref().is_some_and(|said| said.swap(true, Ordering::Relaxed)) {
+            self.opening_said_here = said;
             let later = std::mem::take(&mut self.read_notes);
             self.saw_read_notes(&opening);
             self.read_notes.extend(later);
@@ -1923,6 +1929,14 @@ impl SourceLayer {
             }
         }
         self.read_notes.retain(|waiting| !copy.read_note_kinds.contains(&read_note_kind(waiting)));
+    }
+
+    /// What opening it said here reached no one (an output drawn on this copy was cancelled): the
+    /// layer it was made of says it.
+    pub fn unsay_opening(&mut self) {
+        if let Some(said) = self.opening_said_here.take() {
+            said.store(false, Ordering::Relaxed);
+        }
     }
 
     /// Whether a read of it gave notes, said or not.
@@ -3686,6 +3700,7 @@ impl SourceLayer {
             read_note_kinds: _,
             opening_notes: _,
             opening_notes_said: _,
+            opening_said_here: _,
             window: _,
             row_order: _,
             row_order_refused: _,
@@ -4443,6 +4458,7 @@ impl SourceLayer {
             read_note_kinds: _,
             opening_notes: _,
             opening_notes_said: _,
+            opening_said_here: _,
             gdal,
             duckdb,
             postgis,
@@ -5615,6 +5631,18 @@ mod tests {
         assert_eq!(live.take_read_notes().iter().map(|n| n.text.as_str()).collect::<Vec<_>>(), ["a name was cut"]);
         other.read_notes_said_by(&copy);
         assert_eq!(other.take_read_notes().len(), 1);
+        // What a copy said of the shared open, and gave back, the layer says.
+        let said = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let opened = || super::SourceLayer {
+            opening_notes: std::iter::once(rustgis_data::loss::Note::plain("1 ring closed")).collect(),
+            opening_notes_said: Some(said.clone()),
+            ..Default::default()
+        };
+        let (mut live, mut copy) = (opened(), opened());
+        assert_eq!(copy.take_read_notes().len(), 1);
+        assert!(live.clone().take_read_notes().is_empty());
+        copy.unsay_opening();
+        assert_eq!(live.take_read_notes().len(), 1);
     }
 
     /// A view read's notes are said once for each kind, whatever count a later read of another

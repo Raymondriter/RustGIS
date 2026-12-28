@@ -29719,9 +29719,13 @@ fn a_project_raster_downloaded_in_the_background_says_its_losses_once_it_lands()
     let clean = example_with(&Example { size: 64, tile: 16, classes: true, ..Example::default() });
     let lossy = example_with(&Example { size: 64, tile: 16, classes: true, no_table: true, ..Example::default() });
     // Said by a time animation that waits for it to land too, and then not said again of the map.
-    for (bucket, file, want, export) in
-        [("s3-landing-lossy", lossy.clone(), 1, false), ("s3-landing-clean", clean, 0, false), ("s3-landing-exported", lossy, 1, true)]
-    {
+    // One whose file can't be written says it as well.
+    for (bucket, file, want, export) in [
+        ("s3-landing-lossy", lossy.clone(), 1, None),
+        ("s3-landing-clean", clean, 0, None),
+        ("s3-landing-exported", lossy.clone(), 1, Some(true)),
+        ("s3-landing-unwritten", lossy, 1, Some(false)),
+    ] {
         let pixels = rustgis_data::raster::read_bytes("classes.tif", &file).unwrap();
         let base = serve_s3_together(vec![("classes.tif", file)]);
         let mut s = Session::new(Project::default());
@@ -29745,11 +29749,15 @@ fn a_project_raster_downloaded_in_the_background_says_its_losses_once_it_lands()
             t.notices_since(mark).iter().filter(|n| n.text.ends_with("it is a palette image with no colour table: drawn grey")).count()
         };
         assert_eq!(said(&t), 0, "said before it landed");
-        if export {
+        if let Some(written) = export {
             t.run("time.set", &json!({"dates": ["2001-01-01", "2001-02-01"], "date": "2001-01-01"})).unwrap();
-            let zip = std::env::temp_dir().join(format!("rustgis-landing-steps-{}.zip", std::process::id()));
-            t.run("time.export", &json!({"path": zip, "width": 64, "height": 64})).unwrap();
-            std::fs::remove_file(&zip).unwrap();
+            let dir = std::env::temp_dir().join(format!("rustgis-landing-steps-{}", std::process::id()));
+            if written {
+                std::fs::create_dir_all(&dir).unwrap();
+            }
+            let ran = t.run("time.export", &json!({"path": dir.join("steps.zip"), "width": 64, "height": 64}));
+            assert_eq!(ran.is_ok(), written, "{ran:?}");
+            let _ = std::fs::remove_dir_all(&dir);
             assert_eq!(said(&t), 1, "{:?}", t.notices_since(mark));
         }
         draw_until(&mut t, |t| rl(t).data.is_some());
@@ -47164,6 +47172,18 @@ fn what_an_item_save_names_is_told_apart_from_its_namesake() {
     assert_eq!(saves(&s, command, &params), places);
     s.run("group.set", &json!({"group": "Places", "name": "Was"})).unwrap();
     assert!(saves(&s, command, &params).is_empty());
+    // An empty group removed, and another given its id and its name: past the last id, a new one
+    // takes the lowest that is free.
+    s.map_mut().layers.iter_mut().find(|l| l.name == "Lakes").unwrap().id = u32::MAX;
+    let empty = json!({"group": "Empty"});
+    let mut add = || {
+        s.run("group.add", &json!({"name": "Empty"})).unwrap();
+        let saved = (s.map().groups.iter().find(|g| g.name == "Empty").unwrap().id, saves(&s, command, &empty));
+        s.run("group.remove", &empty).unwrap();
+        saved
+    };
+    let (was, again) = (add(), add());
+    assert!(was.0 == again.0 && was.1 != again.1, "{was:?} {again:?}");
     s.run("group.add", &json!({"name": "Places", "layers": ["Rivers"]})).unwrap();
     assert_ne!(saves(&s, command, &params), places);
     s.project.maps[1].name = "Was".into();
