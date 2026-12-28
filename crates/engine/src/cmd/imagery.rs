@@ -5386,10 +5386,12 @@ fn mesh(s: &mut Session, p: &Value) -> CmdResult {
     Ok(json!({"text": text, "vertices": v, "faces": faces}))
 }
 
-/// The grid `imagery.mesh` builds its mesh from, the cells between two of its vertices, and what
-/// is lost when the grid is an overview.
-#[allow(clippy::type_complexity)]
-fn mesh_grid(s: &Session, p: &Value) -> Result<(Arc<Raster>, i64, Option<crate::notice_text::NoticeText>), String> {
+/// A mesh's grid, the cells between two of its vertices, and what is lost when the grid is an
+/// overview.
+type MeshGrid = (Arc<Raster>, i64, Option<crate::notice_text::NoticeText>);
+
+/// What `imagery.mesh` builds its mesh from.
+fn mesh_grid(s: &Session, p: &Value) -> Result<MeshGrid, String> {
     let r = raster(s, p, "building a mesh from the held elevation grid")?;
     // The mesh is laid out in metres on the ground, which a scan has none of.
     r.require_coordinates_coded()?;
