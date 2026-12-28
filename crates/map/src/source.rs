@@ -1893,10 +1893,10 @@ impl SourceLayer {
     /// What view reads said they lost or assumed ([`Batch::notes`]) and haven't said yet, each
     /// kind once for the opening ([`SourceLayer::saw_read_notes`]).
     pub fn take_read_notes(&mut self) -> rustgis_data::loss::Notes {
-        let opening = std::mem::take(&mut self.opening_notes);
-        let said = self.opening_notes_said.take();
-        if !opening.is_empty() && !said.as_ref().is_some_and(|said| said.swap(true, Ordering::Relaxed)) {
-            self.opening_said_here = said;
+        // Kept while another copy has said them: it may give them back ([`SourceLayer::unsay_opening`]).
+        if !self.opening_notes.is_empty() && !self.opening_notes_said.as_ref().is_some_and(|said| said.swap(true, Ordering::Relaxed)) {
+            let opening = std::mem::take(&mut self.opening_notes);
+            self.opening_said_here = self.opening_notes_said.take();
             let later = std::mem::take(&mut self.read_notes);
             self.saw_read_notes(&opening);
             self.read_notes.extend(later);
@@ -1953,6 +1953,7 @@ impl SourceLayer {
         self.read_note_kinds.clear();
         self.opening_notes.clear();
         self.opening_notes_said = None;
+        self.opening_said_here = None;
     }
 
     /// For an undo snapshot: drops the notes not yet said, which the live layer says, and keeps
@@ -5640,9 +5641,14 @@ mod tests {
         };
         let (mut live, mut copy) = (opened(), opened());
         assert_eq!(copy.take_read_notes().len(), 1);
-        assert!(live.clone().take_read_notes().is_empty());
+        assert!(live.take_read_notes().is_empty(), "said twice");
         copy.unsay_opening();
         assert_eq!(live.take_read_notes().len(), 1);
+        // What the layer said itself, a copy made of it since doesn't give back.
+        let mut copy = live.clone();
+        copy.forget_read_notes();
+        copy.unsay_opening();
+        assert!(opened().take_read_notes().is_empty());
     }
 
     /// A view read's notes are said once for each kind, whatever count a later read of another
