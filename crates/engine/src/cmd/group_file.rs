@@ -135,7 +135,25 @@ pub(crate) fn saves_group(p: &Value) -> bool {
 
 /// The name of the group a layer file of `p` is of.
 pub(crate) fn saved_name(s: &Session, p: &Value) -> Result<String, String> {
-    Ok(saved_group(s, p)?.0.first().map(|g| g.name.clone()).unwrap_or_default())
+    Ok(named_groups(s, p)?.1.first().map(|g| g.name.clone()).unwrap_or_default())
+}
+
+/// The layers and groups a layer file of the group `p` names holds, by id.
+pub(crate) fn saved_ids(s: &Session, p: &Value) -> Result<(Vec<u32>, Vec<u32>), String> {
+    let (layers, groups) = named_groups(s, p)?;
+    Ok((layers, groups.iter().map(|g| g.id).collect()))
+}
+
+/// The groups `p` names with their subgroups, and the ids of their layers ([`saved_group`]).
+fn named_groups(s: &Session, p: &Value) -> Result<(Vec<u32>, Vec<LayerGroup>), String> {
+    if p.get("layer").is_some_and(|v| !v.is_null()) {
+        return Err("give a layer or a group to save, not both".into());
+    }
+    // Copy Group takes the active layer when no group is named: a save names one.
+    if p.get("group").and_then(Value::as_array).is_some_and(Vec::is_empty) {
+        return Err("name the group to save".into());
+    }
+    super::layer_copy::copy_selection(s, &json!({"group": p["group"]}))
 }
 
 /// The groups `p` names with their subgroups, outermost first, and their layers in drawing
@@ -144,14 +162,7 @@ pub(crate) fn saved_name(s: &Session, p: &Value) -> Result<String, String> {
 /// naming a sibling outside the saved file, since those describe its place in the source map
 /// rather than the saved group subtree itself.
 fn saved_group(s: &Session, p: &Value) -> Result<(Vec<LayerGroup>, Vec<Layer>), String> {
-    if p.get("layer").is_some_and(|v| !v.is_null()) {
-        return Err("give a layer or a group to save, not both".into());
-    }
-    // Copy Group takes the active layer when no group is named: a save names one.
-    if p.get("group").and_then(Value::as_array).is_some_and(Vec::is_empty) {
-        return Err("name the group to save".into());
-    }
-    let (ids, mut groups) = super::layer_copy::copy_selection(s, &json!({"group": p["group"]}))?;
+    let (ids, mut groups) = named_groups(s, p)?;
     let m = s.map();
     let layers = ids
         .iter()

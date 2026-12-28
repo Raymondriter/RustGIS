@@ -29750,6 +29750,7 @@ fn a_project_raster_downloaded_in_the_background_says_its_losses_once_it_lands()
             let zip = std::env::temp_dir().join(format!("rustgis-landing-steps-{}.zip", std::process::id()));
             t.run("time.export", &json!({"path": zip, "width": 64, "height": 64})).unwrap();
             std::fs::remove_file(&zip).unwrap();
+            assert_eq!(said(&t), 1, "{:?}", t.notices_since(mark));
         }
         draw_until(&mut t, |t| rl(t).data.is_some());
         assert!(rl(&t).data.is_some(), "{:?}", rl(&t).error);
@@ -47117,6 +47118,58 @@ fn raster_tools_run_on_another_thread() {
     assert!(raster_start(&mut s, "raster.classifySupervised", &none).err().unwrap().contains("at least one band"));
     // Pixels edited by hand stay immediate.
     assert!(runs_in_background("raster.editPixels").is_none());
+}
+
+/// A presentation says nothing of a layer whose source had failed when none of its pages shows that
+/// layer's map, and isn't written without it when one does.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_presentation_reports_failed_layers_of_the_maps_it_shows() {
+    let mut s = world();
+    let dir = std::env::temp_dir().join(format!("rustgis-deck-failed-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let shp = dir.join("sites.shp");
+    s.run("share.exportLayer", &json!({"layer": "Cities", "path": shp})).unwrap();
+    s.run("layer.addData", &json!({"path": shp, "name": "gone", "stream": true})).unwrap();
+    for part in ["shp", "shx", "dbf", "prj"] {
+        std::fs::remove_file(shp.with_extension(part)).unwrap();
+    }
+    s.map_mut().layers.iter_mut().find(|l| l.name == "gone").unwrap().source.as_mut().unwrap().error = Some("gone".into());
+    s.notice_landed_rasters();
+    s.run("presentation.new", &json!({"name": "Deck"})).unwrap();
+    let deck = json!({"path": dir.join("deck.pdf"), "dpi": 48});
+    let mark = s.notice_mark();
+    s.run("presentation.export", &deck).unwrap();
+    assert!(!s.notices_since(mark).iter().any(|n| n.text.contains("gone")), "a title page shows no map: {:?}", s.notices_since(mark));
+    s.run("presentation.mapPage", &json!({})).unwrap();
+    let e = s.run("presentation.export", &deck).unwrap_err();
+    assert!(e.contains("gone: could not read"), "{e}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// What a saving command would save is told apart from another map, layer or group that has taken
+/// its name since.
+#[test]
+fn what_an_item_save_names_is_told_apart_from_its_namesake() {
+    use crate::cmd::items::{saved_by, saves};
+    let mut s = world();
+    s.run("group.add", &json!({"name": "Places", "layers": ["Cities"]})).unwrap();
+    s.run("map.new", &json!({"name": "Second"})).unwrap();
+    s.run("map.activate", &json!({"name": s.project.maps[0].name.clone()})).unwrap();
+    let group = json!({"kind": "layer", "group": "Places"});
+    let (command, params, name) = saved_by(&s, "layer", &group).unwrap().unwrap();
+    assert!((command, params.get("format")) == ("layer.save", None) && name.starts_with("Places"), "{params} {name}");
+    let (places, second) = (saves(&s, command, &params), saves(&s, "map.save", &json!({"map": "Second"})));
+    assert!(!places.is_empty() && !second.is_empty());
+    assert_eq!(saves(&s, command, &params), places);
+    s.run("group.set", &json!({"group": "Places", "name": "Was"})).unwrap();
+    assert!(saves(&s, command, &params).is_empty());
+    s.run("group.add", &json!({"name": "Places", "layers": ["Rivers"]})).unwrap();
+    assert_ne!(saves(&s, command, &params), places);
+    s.project.maps[1].name = "Was".into();
+    s.project.maps[0].name = "Second".into();
+    assert_ne!(saves(&s, "map.save", &json!({"map": "Second"})), second);
+    assert!(saved_by(&s, "obj", &json!({"layer": "Cities"})).unwrap().unwrap().1["format"] == "obj");
 }
 
 /// Export Features and Export Raster written on another thread, as the app writes them (#1291

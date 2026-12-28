@@ -365,7 +365,7 @@ fn export_work(s: &Session, p: &Value) -> Result<super::exports::Work, String> {
         return Err("path must end in .gif (an animation) or .zip (PNG frames)".into());
     }
     let ExportFrames { steps, width: w, height: h, speed, .. } = export_frames(s.map(), p)?;
-    super::exports::on_a_copy(s, p, true, move |s, _, out| {
+    super::exports::on_a_copy(s, p, &[s.map().instance_id()], move |s, _, out| {
         // Its steps keep the view: all frames hold as much of it (#4600).
         let middle = super::share::middle_only(
             "The time animation",

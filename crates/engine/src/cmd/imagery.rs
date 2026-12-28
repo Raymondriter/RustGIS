@@ -5410,7 +5410,7 @@ fn mesh_work(s: &Session, p: &Value) -> Result<super::exports::Work, String> {
         return Err("the mesh is written to an .obj file".into());
     }
     let (r, step, overview_loss) = mesh_grid(s, p)?;
-    super::exports::on_a_copy(s, p, false, move |s, _, out| {
+    super::exports::on_a_copy(s, p, &[], move |s, _, out| {
         let mut counts = (0, 0);
         let obj = out.file(|w| {
             counts = write_surface(w, &r, step)?;

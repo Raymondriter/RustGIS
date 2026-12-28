@@ -1911,6 +1911,25 @@ impl SourceLayer {
         self.read_notes.retain(|waiting| !said.contains(&read_note_kind(waiting)));
     }
 
+    /// `copy`, made of this one, has said what its reads lost: no kind of it is said again here.
+    /// Nothing for a source opened afresh since.
+    pub fn read_notes_said_by(&mut self, copy: &SourceLayer) {
+        if !self.same_opening(copy) {
+            return;
+        }
+        for kind in &copy.read_note_kinds {
+            if !self.read_note_kinds.contains(kind) {
+                self.read_note_kinds.push(kind.clone());
+            }
+        }
+        self.read_notes.retain(|waiting| !copy.read_note_kinds.contains(&read_note_kind(waiting)));
+    }
+
+    /// Whether a read of it gave notes, said or not.
+    pub fn has_read_notes(&self) -> bool {
+        !self.read_note_kinds.is_empty()
+    }
+
     /// Forgets which read notes were said, so the next view read says them again: the source was
     /// opened anew, its file written, or it is a copy an output is drawn on. A page copy made before
     /// the command gives none of its own back, but not because of this: the engine lands a copy's
@@ -5578,6 +5597,24 @@ mod tests {
         source.saw_unread_dates(&a, &[1], &[1]);
         assert_eq!(std::mem::take(&mut source.unread_dates).total(), Some(vec![1]));
         assert_eq!(std::mem::take(&mut source.rounded_dates).total(), Some(vec![1]));
+    }
+
+    /// What a copy said of its reads is taken over by the layer it was made of, waiting or not yet
+    /// read, and not by one opened afresh since.
+    #[test]
+    fn a_layer_takes_over_the_read_notes_its_copy_said() {
+        let mut live = super::SourceLayer { path: Some("a.shp".into()), ..Default::default() };
+        let mut copy = live.clone();
+        copy.forget_read_notes();
+        copy.saw_read_notes(&["2 shape(s) left out".into(), "a date was rounded".into()]);
+        assert!(copy.take_read_notes().len() == 2 && copy.has_read_notes() && !live.has_read_notes());
+        live.saw_read_notes(&["3 shape(s) left out".into()]);
+        let mut other = super::SourceLayer { path: Some("b.shp".into()), ..live.clone() };
+        live.read_notes_said_by(&copy);
+        live.saw_read_notes(&["2 shape(s) left out".into(), "a date was rounded".into(), "a name was cut".into()]);
+        assert_eq!(live.take_read_notes().iter().map(|n| n.text.as_str()).collect::<Vec<_>>(), ["a name was cut"]);
+        other.read_notes_said_by(&copy);
+        assert_eq!(other.take_read_notes().len(), 1);
     }
 
     /// A view read's notes are said once for each kind, whatever count a later read of another

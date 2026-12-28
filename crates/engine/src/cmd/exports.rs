@@ -611,9 +611,10 @@ impl Made {
     }
 }
 
-/// The sources of a copy's layers, each with its layer's incarnation.
-fn sources(copy: &mut Session) -> impl Iterator<Item = (u64, &mut rustgis_map::source::SourceLayer)> {
-    copy.project.maps.iter_mut().flat_map(|m| &mut m.layers).filter_map(|l| {
+/// The sources of the layers of a copy's maps that `of` takes by their instance, each with its
+/// layer's.
+fn sources(copy: &mut Session, of: impl Fn(u64) -> bool) -> impl Iterator<Item = (u64, &mut rustgis_map::source::SourceLayer)> {
+    copy.project.maps.iter_mut().filter(move |m| of(m.instance_id())).flat_map(|m| &mut m.layers).filter_map(|l| {
         let instance = l.instance_id();
         Some((instance, l.source.as_mut()?))
     })
@@ -623,22 +624,22 @@ fn sources(copy: &mut Session) -> impl Iterator<Item = (u64, &mut rustgis_map::s
 /// on: for a file made of much of the project, whose maker says things and draws as it goes. The
 /// copy shares the layers' rows and pixels, and what is said on it is said where the export lands.
 ///
-/// One that `draws` its maps reports every layer whose source failed, as each is missing from the
-/// picture; another reports only those that fail as it is made.
+/// A layer whose source had failed before is missing from the picture of a map it `draws` (their
+/// instances), and is reported; one of another map only if it fails as the file is made.
 pub(crate) fn on_a_copy(
     s: &Session,
     p: &Value,
-    draws: bool,
+    draws: &[u64],
     build: impl FnOnce(&mut Session, &Value, Output<'_>) -> Result<Made, String> + Send + 'static,
 ) -> Result<Work, String> {
     let path = super::ps(p, "path").ok_or("path is required")?.to_string();
     let room = s.download_room()?;
-    let (copy, p) = (super::layout::preview::output_copy(s), p.clone());
+    let (copy, p, draws) = (super::layout::preview::output_copy(s), p.clone(), draws.to_vec());
     Ok(Box::new(move || {
         // Bound first, so it is dropped after the copy.
         let (_rows, mut copy) = copy();
         let failed_before: std::collections::HashSet<u64> =
-            sources(&mut copy).filter(|(_, source)| !draws && source.error.is_some()).map(|(instance, _)| instance).collect();
+            sources(&mut copy, |map| !draws.contains(&map)).filter(|(_, s)| s.error.is_some()).map(|(instance, _)| instance).collect();
         let (mut held, mut notes) = (None, rustgis_data::loss::Notes::new());
         let written = build(&mut copy, &p, Output { path: &path, room }).and_then(|made| {
             rustgis_data::progress::check().map_err(|e| e.to_string())?;
@@ -649,7 +650,7 @@ pub(crate) fn on_a_copy(
         let ok = written.is_ok();
         // Said again whole, so each keeps its translation and what it is of.
         let said = copy.take_said(path.clone().into());
-        for (_, source) in sources(&mut copy).filter(|(instance, _)| failed_before.contains(instance)) {
+        for (_, source) in sources(&mut copy, |_| true).filter(|(instance, _)| failed_before.contains(instance)) {
             source.error = None;
         }
         let mut wrote = drawn(&copy.project.maps, Vec::new(), written, path)?;
@@ -672,6 +673,11 @@ pub(crate) fn on_a_copy(
             .flat_map(|m| &m.layers)
             .filter_map(|l| Some((l.instance_id(), l.raster.clone().filter(|r| r.has_said_reading())?)))
             .collect();
+        // And the streamed layers whose reads' losses it said.
+        let streamed: Vec<_> = sources(&mut copy, |_| true)
+            .filter(|(_, source)| source.has_read_notes())
+            .map(|(instance, source)| (instance, source.clone()))
+            .collect();
         let exported = wrote.then.take();
         wrote.then = Some(Box::new(move |s: &mut Session, answer: &mut Value| {
             let mark = s.notice_mark();
@@ -689,6 +695,12 @@ pub(crate) fn on_a_copy(
                         for file in files.iter().filter(|f| !t.headers_said.contains(*f)).cloned().collect::<Vec<_>>() {
                             t.headers_said.push(file);
                         }
+                    }
+                }
+                for (instance, copied) in streamed {
+                    let live = s.project.maps.iter_mut().flat_map(|m| &mut m.layers).find(|l| l.instance_id() == instance);
+                    if let Some(source) = live.and_then(|l| l.source.as_mut()) {
+                        source.read_notes_said_by(&copied);
                     }
                 }
                 for (instance, copied) in rasters {

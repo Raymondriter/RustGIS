@@ -198,7 +198,8 @@ fn export_work(s: &Session, p: &Value) -> Result<super::exports::Work, String> {
     } else {
         return Err("export to a .pdf, .html or .png file".into());
     };
-    super::exports::on_a_copy(s, p, true, move |s, _, out| {
+    let draws: Vec<u64> = drawn_maps(s, i, format).map(|m| m.instance_id()).collect();
+    super::exports::on_a_copy(s, p, &draws, move |s, _, out| {
         let (bytes, pages) = export_within(s, i, format, dpi, out)?;
         let answer = json!({"path": out.path, "pages": pages, "bytes": bytes.len()});
         Ok(super::exports::Made::new(bytes, answer))
@@ -540,17 +541,21 @@ pub fn export_bytes(s: &mut Session, i: usize, format: &str, dpi: f64) -> Result
     export_within(s, i, format, dpi, super::exports::Output::UNLIMITED)
 }
 
+/// The maps the pages of presentation `i` show, in a file of `format` (a PNG holds the first page).
+fn drawn_maps<'a>(s: &'a Session, i: usize, format: &str) -> impl Iterator<Item = &'a rustgis_map::Map> {
+    let pages = if format == "png" { 1 } else { usize::MAX };
+    s.project
+        .presentations
+        .get(i)
+        .into_iter()
+        .flat_map(move |p| p.pages.iter().take(pages))
+        .filter_map(|page| if let PageKind::Map { map, .. } = &page.kind { Some(page_map(s, map)) } else { None })
+}
+
 /// [`export_bytes`] for the file `out` describes: a downloaded file, and the pages of a PDF or
 /// slideshow as they are drawn, are stopped as they pass its room.
 fn export_within(s: &mut Session, i: usize, format: &str, dpi: f64, out: super::exports::Output<'_>) -> Result<(Vec<u8>, usize), String> {
-    let revision = |s: &Session| {
-        rustgis_render::archive_revisions(s.project.presentations.get(i).into_iter().flat_map(|p| {
-            p.pages
-                .iter()
-                .take(if format == "png" { 1 } else { usize::MAX })
-                .filter_map(|page| if let PageKind::Map { map, .. } = &page.kind { Some(page_map(s, map)) } else { None })
-        }))
-    };
+    let revision = |s: &Session| rustgis_render::archive_revisions(drawn_maps(s, i, format));
     let before = revision(s);
     // The frames whose credits the pages cut off, each named by its page ([`page_credited`]).
     let mut credits = Vec::new();

@@ -1996,7 +1996,7 @@ fn export_3d_work(s: &Session, p: &Value) -> Result<super::exports::Work, String
         Some(format) if format.eq_ignore_ascii_case("obj") => false,
         Some(_) => return Err("format is obj or stl".into()),
     };
-    super::exports::on_a_copy(s, p, false, move |s, p, out| {
+    super::exports::on_a_copy(s, p, &[], move |s, p, out| {
         let path = out.path;
         let (bytes, answer, notes) = if stl {
             let (bytes, report, notes) = stl_bytes(s, p, out)?;
@@ -2695,8 +2695,10 @@ pub fn saved_by(s: &Session, kind: &str, p: &Value) -> Option<Result<(&'static s
                 if kind == "hostedImagery" {
                     format!("{}_tiles", l.name)
                 } else {
-                    // Whatever name its file is given.
-                    params.insert("format".into(), json!(kind));
+                    if command == "share.export3d" {
+                        // Whatever name its file is given.
+                        params.insert("format".into(), json!(kind));
+                    }
                     l.name.clone()
                 }
             }
@@ -2704,6 +2706,23 @@ pub fn saved_by(s: &Session, kind: &str, p: &Value) -> Option<Result<(&'static s
     })();
     let ext = ITEMS.iter().find(|i| i.0 == kind).map_or("json", |i| i.1);
     Some(name.map(|name| (command, Value::Object(params), format!("{}.{ext}", safe(&name)))))
+}
+
+/// What `command` with `p` would save now, told apart from another of the same name or id: its map,
+/// its layer, or its groups and their layers. Empty for the project's own files, and for what isn't
+/// there.
+pub fn saves(s: &Session, command: &str, p: &Value) -> Vec<u64> {
+    let layer = |id: u32| s.map().layer(id).map(|l| l.instance_id());
+    match command {
+        "map.save" => saved_map(s, p).map(|m| vec![m.instance_id()]).unwrap_or_default(),
+        "layer.save" if super::group_file::saves_group(p) => super::group_file::saved_ids(s, p)
+            .map(|(layers, groups)| groups.into_iter().map(u64::from).chain(layers.into_iter().filter_map(layer)).collect())
+            .unwrap_or_default(),
+        "layer.save" | "share.export3d" | "imagery.hostedImagery" | "imagery.mesh" => {
+            s.layer_id(p).ok().and_then(layer).into_iter().collect()
+        }
+        _ => Vec::new(),
+    }
 }
 
 /// An item as file bytes, with a suggested file name.
@@ -2890,7 +2909,7 @@ fn item_output_within(
 /// The work of a command that saves an item holding layers' features, which grows with them: made
 /// from a copy of the session ([`super::exports::on_a_copy`]).
 fn item_work(s: &Session, kind: &'static str, p: &Value) -> Result<super::exports::Work, String> {
-    super::exports::on_a_copy(s, p, false, move |s, p, out| {
+    super::exports::on_a_copy(s, p, &[], move |s, p, out| {
         let (_, bytes, notes) = item_output_within(s, kind, p, out)?;
         let answer = json!({"path": out.path, "bytes": bytes.len()});
         Ok(super::exports::Made { notes, ..super::exports::Made::new(bytes, answer) })

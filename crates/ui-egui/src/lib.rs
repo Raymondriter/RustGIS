@@ -3232,8 +3232,8 @@ impl RustGisApp {
 
     /// Asks where to save the file of the background export `command`, then starts it with `params`
     /// and that path; `then` takes what starting it answered. What it refuses without its work is
-    /// refused before the person is asked, and a file chosen once the map, or the layer `params`
-    /// names by id, is another isn't used.
+    /// refused before the person is asked, and a file chosen once the map, or what `params` name to
+    /// save, is another isn't used.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn ask_export(
         &mut self,
@@ -3244,19 +3244,16 @@ impl RustGisApp {
         then: impl FnOnce(&mut RustGisApp, Result<Value, String>) -> Result<Value, String> + 'static,
     ) -> Result<Value, String> {
         params["path"] = json!(name);
-        if let Some(e) = rustgis_engine::cmd::exports::refusal(&self.session, command, &params) {
+        let refused = exportjob::idle(self).err();
+        if let Some(e) = refused.or_else(|| rustgis_engine::cmd::exports::refusal(&self.session, command, &params)) {
             self.session.notify(e.clone(), true);
             return Err(e);
         }
         let owner = dialogs::MapOwner::of(&self.session);
-        let instance = |s: &Session, params: &Value| {
-            let id = params["layer"].as_u64().and_then(|id| u32::try_from(id).ok())?;
-            s.map().layer(id).map(|l| l.instance_id())
-        };
-        let layer = instance(&self.session, &params);
+        let saves = rustgis_engine::cmd::items::saves(&self.session, command, &params);
         self.ask_save(name, &[ext], label, move |app, picked| {
             let Some(path) = picked else { return Ok(Value::Null) };
-            if !owner.holds(&app.session) || instance(&app.session, &params) != layer {
+            if !owner.holds(&app.session) || rustgis_engine::cmd::items::saves(&app.session, command, &params) != saves {
                 stale_pick(app, tl!("the project or map"));
                 return Ok(Value::Null);
             }
@@ -5847,7 +5844,9 @@ impl RustGisApp {
             // for a pending style view, which must move the map before the export captures it.
             let export_inline = match id {
                 "project.save" | "project.saveAs" => self.services.download.is_some(),
-                // (Without a path these answer with the text.)
+                // Without a path these answer with the text, on this thread and without Cancel: a
+                // text answer has no background path to take it, and a mesh is capped at a million
+                // vertices.
                 "data.convert" | "imagery.mesh" => params.get("path").and_then(Value::as_str).is_none(),
                 "share.exportMap" if self.session.style_view.is_some() => {
                     if let Err(error) = exportjob::idle(self) {
