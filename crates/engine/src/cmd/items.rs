@@ -73,11 +73,13 @@ pub fn commands() -> Vec<C> {
         }).roles(&[]).effects(crate::policy::Effects::NONE.with(crate::policy::Effect::Files))
         .view(),
         // Map and layer files.
-        C::new("map.save", "Save Map File", "Publish › Save As", |s, p| save_item(s, "map.save", "map", p)).inputs(map_save_inputs).roles(&[]).effects(crate::policy::Effects::NONE.with(crate::policy::Effect::Files))
+        C::new("map.save", "Save Map File", "Publish › Save As", |s, p| super::exports::write_here(s, p, "map.save"))
+            .export("Save Map File", |s, p| item_work(s, "map", p)).inputs(map_save_inputs).roles(&[]).effects(crate::policy::Effects::NONE.with(crate::policy::Effect::Files))
         .view()
         .params(r#"{"path": "*.rgismap", "map"?: name}"#),
         C::new("map.import", "Import", "Command Search", import_maps).roles(&[crate::ParamRole { key: "text", role: crate::Role::Document(crate::Document::Map) }]).effects(crate::policy::Effects::NONE.with(crate::policy::Effect::Files)).params(r#"{"path": "*.rgismap|*.rgis|*.rgispkg" | "text": map file JSON | "data": base64 file}"#),
-        C::new("layer.save", "Save Layer File", "Publish › Save As", |s, p| save_item(s, "layer.save", "layer", p)).roles(&[]).effects(crate::policy::Effects::NONE.with(crate::policy::Effect::Files))
+        C::new("layer.save", "Save Layer File", "Publish › Save As", |s, p| super::exports::write_here(s, p, "layer.save"))
+            .export("Save Layer File", |s, p| item_work(s, "layer", p)).roles(&[]).effects(crate::policy::Effects::NONE.with(crate::policy::Effect::Files))
         .view()
         .when(need_layer_or_group)
         .params(r#"{"layer"?, "group"?: name|id (the group with its subgroups and their layers, in place of a layer), "path": "*.rgislyr"}"#),
@@ -259,13 +261,16 @@ pub fn commands() -> Vec<C> {
         .view()
         .params(r#"{"path"?: "*.rgistemplate", "text"?: template JSON, "data"?: base64 file, "name"?: new project name}"#),
         // Packages.
-        C::new("project.package", "Package Project", "Publish › Package", |s, p| save_item(s, "project.package", "projectPackage", p)).inputs(project_inputs).roles(&[]).effects(crate::policy::Effects::NONE.with(crate::policy::Effect::Files))
+        C::new("project.package", "Package Project", "Publish › Package", |s, p| super::exports::write_here(s, p, "project.package"))
+            .export("Package Project", |s, p| item_work(s, "projectPackage", p)).inputs(project_inputs).roles(&[]).effects(crate::policy::Effects::NONE.with(crate::policy::Effect::Files))
         .view()
         .params(r#"{"path": "*.rgispkg"}"#),
-        C::new("map.package", "Package Map", "Publish › Package", |s, p| save_item(s, "map.package", if b(p, "mobile").unwrap_or(false) { "mobilePackage" } else { "mapPackage" }, p)).inputs(map_package_inputs).roles(&[]).effects(crate::policy::Effects::NONE.with(crate::policy::Effect::Files))
+        C::new("map.package", "Package Map", "Publish › Package", |s, p| super::exports::write_here(s, p, "map.package"))
+            .export("Package Map", |s, p| item_work(s, if b(p, "mobile").unwrap_or(false) { "mobilePackage" } else { "mapPackage" }, p)).inputs(map_package_inputs).roles(&[]).effects(crate::policy::Effects::NONE.with(crate::policy::Effect::Files))
         .view()
         .params(r#"{"path": "*.rgismpk", "mobile"?: bool (simplify geometry for phones and tablets, keeping hidden inputs to terrain, labels and masks), "tolerance"?: degrees}"#),
-        C::new("gp.package", "Package Results", "Publish › Package", |s, p| save_item(s, "gp.package", "gpPackage", p)).inputs(gp_package_inputs).roles(&[]).effects(crate::policy::Effects::NONE.with(crate::policy::Effect::Files))
+        C::new("gp.package", "Package Results", "Publish › Package", |s, p| super::exports::write_here(s, p, "gp.package"))
+            .export("Package Results", |s, p| item_work(s, "gpPackage", p)).inputs(gp_package_inputs).roles(&[]).effects(crate::policy::Effects::NONE.with(crate::policy::Effect::Files))
         .view()
         .params(r#"{"path": "*.rgisgpk"}"#),
         // Layer templates.
@@ -443,7 +448,8 @@ pub fn commands() -> Vec<C> {
         }).roles(&[crate::ParamRole { key: "text", role: crate::Role::Document(crate::Document::Task) }]).effects(crate::policy::Effects::NONE.with(crate::policy::Effect::Files))
         .params(r#"{"path"?: "*.rgistask", "text"?: task JSON, "data"?: base64 file}"#),
         // 3D export.
-        C::new("share.export3d", "Export To 3D File", "Publish › Output", export_3d).roles(&[]).effects(crate::policy::Effects::NONE.with(crate::policy::Effect::Files))
+        C::new("share.export3d", "Export To 3D File", "Publish › Output", |s, p| super::exports::write_here(s, p, "share.export3d"))
+            .export("Export To 3D File", export_3d_work).roles(&[]).effects(crate::policy::Effects::NONE.with(crate::policy::Effect::Files))
             .view()
             .when(need_feature_layer)
             .params(r#"{"layer"?, "path": "*.obj|*.stl" (STL is triangles only: no lines; metres, no CRS), "heightField"?: field (extrusion height in metres), "height"?: metres, "zScale"?: number}"#),
@@ -1980,8 +1986,9 @@ pub(crate) fn names_place(v: &Value, keys: &[&str], depth: usize) -> bool {
 /// Writes a layer as a 3D model: Wavefront OBJ, or binary STL when `path` ends in `.stl`. Polygons
 /// are extruded to a height, lines are polylines (OBJ only), points are small cubes. Coordinates
 /// are metres east and north of the layer's south-west corner.
-fn export_3d(s: &mut Session, p: &Value) -> CmdResult {
-    super::exports::file_command(s, "share.export3d", p, |s, out| {
+fn export_3d_work(s: &Session, p: &Value) -> Result<super::exports::Work, String> {
+    s.layer_id(p)?;
+    super::exports::on_a_copy(s, p, |s, p, out| {
         let path = out.path;
         let (bytes, answer, notes) = if path.to_ascii_lowercase().ends_with(".stl") {
             let (bytes, report, notes) = stl_bytes(s, p, out)?;
@@ -1995,7 +2002,7 @@ fn export_3d(s: &mut Session, p: &Value) -> CmdResult {
             let answer = json!({"path": path, "bytes": obj.len()});
             (obj, answer, notes)
         };
-        Ok(super::exports::Made { notes: notes.into(), done: Some(format!("Exported {path}")), ..super::exports::Made::new(bytes, answer) })
+        Ok(super::exports::Made { notes: notes.into(), ..super::exports::Made::new(bytes, answer) })
     })
 }
 
@@ -2639,6 +2646,47 @@ pub const ITEMS: &[(&str, &str, &str)] = &[
     ("qgisStyle", "qml", "QGIS layer style"),
 ];
 
+/// The command that saves an item of `kind` to a file in the background, for the kinds that hold
+/// layers' features or are drawn, so grow with the project: the command, its parameters without
+/// the path (the layer named by its id, as the active one may change while the file is asked for)
+/// and a suggested file name. `None` for a small item. Refused as the command would refuse it where
+/// that needs no work.
+pub fn saved_by(s: &Session, kind: &str, p: &Value) -> Option<Result<(&'static str, Value, String), String>> {
+    let command = match kind {
+        "map" => "map.save",
+        "layer" => "layer.save",
+        "projectPackage" => "project.package",
+        "mapPackage" | "mobilePackage" => "map.package",
+        "gpPackage" => "gp.package",
+        "hostedImagery" => "imagery.hostedImagery",
+        "obj" | "stl" => "share.export3d",
+        _ => return None,
+    };
+    let mut params = p.as_object().cloned().unwrap_or_default();
+    params.remove("kind");
+    let name = (|| {
+        Ok::<_, String>(match kind {
+            "map" => saved_map(s, p)?.name.clone(),
+            "layer" if super::group_file::saves_group(p) => super::group_file::saved_name(s, p)?,
+            "projectPackage" => s.project.name.clone(),
+            "mapPackage" => s.map().name.clone(),
+            "mobilePackage" => {
+                params.insert("mobile".into(), json!(true));
+                s.map().name.clone()
+            }
+            "gpPackage" if s.project.gp_history.is_empty() => return Err("no geoprocessing has been run yet".into()),
+            "gpPackage" => "results".to_string(),
+            _ => {
+                let l = s.map().layer(s.layer_id(p)?).ok_or("no such layer")?;
+                params.insert("layer".into(), json!(l.id));
+                if kind == "hostedImagery" { format!("{}_tiles", l.name) } else { l.name.clone() }
+            }
+        })
+    })();
+    let ext = ITEMS.iter().find(|i| i.0 == kind).map_or("json", |i| i.1);
+    Some(name.map(|name| (command, Value::Object(params), format!("{}.{ext}", safe(&name)))))
+}
+
 /// An item as file bytes, with a suggested file name.
 pub fn item_bytes(s: &mut Session, kind: &str, p: &Value) -> Result<(String, Vec<u8>), String> {
     let (name, bytes, notes) = item_output(s, kind, p)?;
@@ -2820,7 +2868,18 @@ fn item_output_within(
     Ok((format!("{}.{ext}", safe(&name)), bytes, construction_notes))
 }
 
-/// Writes an item to `path`, or downloads it in the browser, as `command`.
+/// The work of a command that saves an item holding layers' features, which grows with them: made
+/// from a copy of the session ([`super::exports::on_a_copy`]).
+fn item_work(s: &Session, kind: &'static str, p: &Value) -> Result<super::exports::Work, String> {
+    super::exports::on_a_copy(s, p, move |s, p, out| {
+        let (_, bytes, notes) = item_output_within(s, kind, p, out)?;
+        let answer = json!({"path": out.path, "bytes": bytes.len()});
+        Ok(super::exports::Made { notes, ..super::exports::Made::new(bytes, answer) })
+    })
+}
+
+/// Writes a small item (one of the project's lists or documents, without layers' features) to
+/// `path`, or downloads it in the browser, as `command`. It is made where the command runs.
 pub(crate) fn save_item(s: &mut Session, command: &str, kind: &str, p: &Value) -> CmdResult {
     super::exports::file_command(s, command, p, |s, out| {
         let (_, bytes, notes) = item_output_within(s, kind, p, out)?;

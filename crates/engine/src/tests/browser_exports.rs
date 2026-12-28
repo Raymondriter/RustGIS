@@ -31,6 +31,16 @@ const TESTED_AS_FILE_COMMANDS: &[&str] = &[
     "share.saveWebScene",
     "share.saveWebLinkChart",
     "share.upload",
+    "share.export3d",
+    "presentation.export",
+    "time.export",
+    "imagery.hostedImagery",
+    "imagery.mesh",
+    "map.save",
+    "layer.save",
+    "project.package",
+    "map.package",
+    "gp.package",
 ];
 
 /// The declared background exports these tests list.

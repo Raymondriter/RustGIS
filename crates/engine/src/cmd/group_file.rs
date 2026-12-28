@@ -133,6 +133,11 @@ pub(crate) fn saves_group(p: &Value) -> bool {
     p.get("group").is_some_and(|v| !v.is_null())
 }
 
+/// The name of the group a layer file of `p` is of.
+pub(crate) fn saved_name(s: &Session, p: &Value) -> Result<String, String> {
+    Ok(saved_group(s, p)?.0.first().map(|g| g.name.clone()).unwrap_or_default())
+}
+
 /// The groups `p` names with their subgroups, outermost first, and their layers in drawing
 /// order, as Copy Group takes them: copied without their selection, the outermost groups at the
 /// top level. An outermost saved group drops both its external `parent` and any `before` anchor

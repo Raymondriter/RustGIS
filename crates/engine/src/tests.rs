@@ -47025,6 +47025,10 @@ fn exports_run_on_another_thread() {
     s.run("layout.new", &json!({"page": "a4", "orientation": "landscape", "template": "map"})).unwrap();
     s.run("animation.add", &Value::Null).unwrap();
     s.run("animation.add", &json!({"seconds": 1})).unwrap();
+    s.run("presentation.new", &json!({"name": "Slides"})).unwrap();
+    s.run("presentation.mapPage", &json!({})).unwrap();
+    s.run("time.set", &json!({"dates": ["2001-01-01", "2001-02-01"], "date": "2001-01-01"})).unwrap();
+    s.run("gp.run", &json!({"tool": "buffer", "params": {"input": "Cities", "distance": 1000}})).unwrap();
     for (command, file, p) in [
         ("animation.export", "animation.zip", json!({"fps": 2, "width": 64, "height": 64})),
         ("data.convert", "converted.geojson", json!({"layer": "Cities", "format": "geojson"})),
@@ -47039,6 +47043,16 @@ fn exports_run_on_another_thread() {
         ("share.exportLayer", "countries.gpkg", json!({"layer": "Countries", "crs": "EPSG:3857"})),
         ("share.exportRaster", "dem.tif", json!({"layer": dem})),
         ("share.exportRaster", "dem_cog.tif", json!({"layer": dem, "cog": true})),
+        ("share.export3d", "countries.stl", json!({"layer": "Countries"})),
+        ("presentation.export", "slides.png", json!({"dpi": 48})),
+        ("time.export", "steps.zip", json!({"width": 64, "height": 64})),
+        ("imagery.hostedImagery", "tiles.zip", json!({"layer": dem, "maxZoom": 8})),
+        ("imagery.mesh", "dem.obj", json!({"layer": dem})),
+        ("map.save", "map.rgismap", json!({})),
+        ("layer.save", "cities.rgislyr", json!({"layer": "Cities"})),
+        ("project.package", "all.rgispkg", json!({})),
+        ("map.package", "map.rgismpk", json!({"mobile": true})),
+        ("gp.package", "results.rgisgpk", json!({})),
     ] {
         assert!(runs_in_background(command).is_some(), "{command}");
         let (here, there, cancelled) = (at(&format!("here_{file}")), at(&format!("there_{file}")), at(&format!("cancelled_{file}")));

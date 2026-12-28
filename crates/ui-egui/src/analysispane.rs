@@ -3954,25 +3954,22 @@ pub fn workflows(app: &mut RustGisApp, ui: &mut Ui, t: &Tokens) {
                     if app.services.download.is_some() {
                         app.workflow.error = app.run_offering("imagery.mesh", &name, params, None).err();
                     } else {
-                        match app.session.run("imagery.mesh", &params) {
-                            Ok(v) => {
-                                let bytes = v["text"].as_str().unwrap_or("").as_bytes().to_vec();
-                                let section = app.workflow.section;
-                                let _ = app.ask_save(&name, &["obj"], tl!("3D mesh"), move |app, picked| {
-                                    let Some(path) = picked else { return Ok(Value::Null) };
-                                    let error = rustgis_engine::data::io::write_atomic(std::path::Path::new(&path), &bytes)
-                                        .err()
-                                        .map(|e| e.to_string());
-                                    if app.workflow.section == section {
-                                        app.workflow.error = error;
-                                    } else if let Some(error) = error {
-                                        app.session.notify(error, true);
-                                    }
-                                    Ok(Value::Null)
-                                });
+                        let (section, owner) = (app.workflow.section, crate::dialogs::MapOwner::of(&app.session));
+                        let _ = app.ask_save(&name, &["obj"], tl!("3D mesh"), move |app, picked| {
+                            let Some(path) = picked else { return Ok(Value::Null) };
+                            if !owner.holds(&app.session) {
+                                crate::stale_pick(app, tl!("the project or map"));
+                                return Ok(Value::Null);
                             }
-                            Err(e) => app.workflow.error = Some(e),
-                        }
+                            let mut params = params;
+                            params["path"] = json!(path);
+                            // Refused before it starts; what it says after is a notice.
+                            let error = app.run("imagery.mesh", params).err();
+                            if app.workflow.section == section {
+                                app.workflow.error = error;
+                            }
+                            Ok(Value::Null)
+                        });
                     }
                 }
             }

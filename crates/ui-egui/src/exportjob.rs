@@ -692,6 +692,52 @@ mod tests {
         assert!(list_contents_within(&path_str, 15).is_none());
     }
 
+    /// Save Item asks for the file first, then starts the command that writes a large item on the
+    /// export worker, of the layer that was active when it was asked for. A file not
+    /// chosen starts nothing, and an item that can't be made is refused before it is asked for.
+    #[test]
+    fn save_item_starts_the_export_worker_once_its_file_is_chosen() {
+        let mut app = RustGisApp::with_sample();
+        app.reads_off_frame = true;
+        let dir = tempfile::tempdir().unwrap();
+        let choose = |to: Option<String>| crate::dialogs::PICKED.with(|p| *p.borrow_mut() = to);
+        choose(None);
+        assert_eq!(app.run("ui.saveItem", json!({"kind": "map"})).unwrap(), Value::Null);
+        assert!(app.export_job.is_none(), "no file, no export");
+        let e = app.run("ui.saveItem", json!({"kind": "gpPackage"})).unwrap_err();
+        assert!(e.contains("no geoprocessing has been run yet"), "{e}");
+        let countries = app.session.map().layer_by_name("Countries").unwrap().id;
+        app.session.active_layer = Some(countries);
+        for (kind, file, command, started) in [
+            ("map", "m.rgismap", "map.save", "Save Map File"),
+            ("layer", "l.rgislyr", "layer.save", "Save Layer File"),
+            ("projectPackage", "p.rgispkg", "project.package", "Package Project"),
+            ("mapPackage", "m.rgismpk", "map.package", "Package Map"),
+            ("mobilePackage", "phone.rgismpk", "map.package", "Package Map"),
+            ("obj", "c.obj", "share.export3d", "Export To 3D File"),
+        ] {
+            let path = dir.path().join(file);
+            choose(Some(path.display().to_string()));
+            app.session.active_layer = Some(countries);
+            assert_eq!(app.run("ui.saveItem", json!({"kind": kind})).unwrap()["started"], started, "{kind}");
+            assert!(app.export_job.is_some(), "{kind}");
+            app.session.active_layer = None;
+            let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+            while land(&mut app) {
+                assert!(std::time::Instant::now() < end, "{kind} never landed");
+                std::thread::sleep(std::time::Duration::from_millis(5)); // test-wait: the export worker publishes completion to its polled slot
+            }
+            assert!(path.is_file(), "{kind}: {:?}", app.session.notices);
+            let ran = app.session.log.entries().last().unwrap();
+            assert_eq!((ran.command.as_str(), ran.ok), (command, true));
+            let given: Value = serde_json::from_str(&ran.params.to_string()).unwrap();
+            assert_eq!(given["mobile"] == true, kind == "mobilePackage", "{given}");
+            if kind == "obj" {
+                assert_eq!(given["layer"], countries, "{given}");
+            }
+        }
+    }
+
     /// The desktop command dispatch starts the table export worker, rather than sorting inline.
     /// Its completion lands through the frame's export finalizer and writes the ranked rows.
     #[test]

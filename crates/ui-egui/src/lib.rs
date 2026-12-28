@@ -5813,7 +5813,8 @@ impl RustGisApp {
             // for a pending style view, which must move the map before the export captures it.
             let export_inline = match id {
                 "project.save" | "project.saveAs" => self.services.download.is_some(),
-                "data.convert" => params.get("path").and_then(Value::as_str).is_none(),
+                // (Without a path these answer with the text.)
+                "data.convert" | "imagery.mesh" => params.get("path").and_then(Value::as_str).is_none(),
                 "share.exportMap" if self.session.style_view.is_some() => {
                     if let Err(error) = exportjob::idle(self) {
                         let mark = self.session.notice_mark();
@@ -8284,6 +8285,29 @@ impl RustGisApp {
                             fields.insert("path".into(), json!(path));
                         }
                         app.run("offline.package", params)
+                    });
+                }
+                // One that holds layers' features or is drawn is made once its file is chosen, by the
+                // command that saves it, on a thread of its own with progress and Cancel.
+                #[cfg(not(target_arch = "wasm32"))]
+                if self.reads_off_frame
+                    && self.services.download.is_none()
+                    && let Some(saved) = rustgis_engine::cmd::items::saved_by(&self.session, kind, p)
+                {
+                    exportjob::idle(self)?;
+                    let (command, params, name) = saved.inspect_err(|e| self.session.notify(e.clone(), true))?;
+                    let (ext, label) =
+                        rustgis_engine::cmd::items::ITEMS.iter().find(|i| i.0 == kind).map_or(("json", "File"), |i| (i.1, i.2));
+                    let owner = dialogs::MapOwner::of(&self.session);
+                    return self.ask_save(&name, &[ext], tl!(label), move |app, picked| {
+                        let Some(path) = picked else { return Ok(Value::Null) };
+                        if !owner.holds(&app.session) {
+                            stale_pick(app, tl!("the project or map"));
+                            return Ok(Value::Null);
+                        }
+                        let mut params = params;
+                        params["path"] = json!(path);
+                        app.run(command, params)
                     });
                 }
                 // A field package makes an offline area first: one not saved after all goes again.

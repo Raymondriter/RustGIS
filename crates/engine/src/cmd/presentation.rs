@@ -174,30 +174,35 @@ pub fn commands() -> Vec<C> {
         .view()
         .when(need_presentation)
         .params(r#"{"presentation"?, "path": "*.rgispres"}"#),
-        C::new("presentation.export", "Export Presentation", "Publish › Output", |s, p| {
-            super::exports::file_command(s, "presentation.export", p, |s, out| {
-                let path = out.path;
-                let i = index(s, p)?;
-                let dpi = f(p, "dpi").unwrap_or(120.0).clamp(48.0, 300.0);
-                let lower = path.to_ascii_lowercase();
-                let format = if lower.ends_with(".html") || lower.ends_with(".htm") {
-                    "html"
-                } else if lower.ends_with(".png") {
-                    "png"
-                } else if lower.ends_with(".pdf") {
-                    "pdf"
-                } else {
-                    return Err("export to a .pdf, .html or .png file".into());
-                };
-                let (bytes, pages) = export_within(s, i, format, dpi, out)?;
-                let answer = json!({"path": path, "pages": pages, "bytes": bytes.len()});
-                Ok(super::exports::Made::new(bytes, answer))
-            })
-        }).inputs(export_inputs).roles(&[]).effects(crate::policy::Effects::NONE.with(crate::policy::Effect::Files))
+        C::new("presentation.export", "Export Presentation", "Publish › Output", |s, p| super::exports::write_here(s, p, "presentation.export"))
+        .export("Export Presentation", export_work)
+        .inputs(export_inputs).roles(&[]).effects(crate::policy::Effects::NONE.with(crate::policy::Effect::Files))
         .view()
         .when(need_presentation)
         .params(r#"{"presentation"?, "path": "*.pdf|*.html (a self-contained slideshow, videos playable)|*.png (the first page)", "dpi"?: 48..300}"#),
     ]
+}
+
+/// `presentation.export`: a presentation's pages to a PDF, an HTML slideshow or the first page's
+/// PNG, drawn from a copy of the session.
+fn export_work(s: &Session, p: &Value) -> Result<super::exports::Work, String> {
+    let i = index(s, p)?;
+    let dpi = f(p, "dpi").unwrap_or(120.0).clamp(48.0, 300.0);
+    let lower = ps(p, "path").ok_or("path is required")?.to_ascii_lowercase();
+    let format = if lower.ends_with(".html") || lower.ends_with(".htm") {
+        "html"
+    } else if lower.ends_with(".png") {
+        "png"
+    } else if lower.ends_with(".pdf") {
+        "pdf"
+    } else {
+        return Err("export to a .pdf, .html or .png file".into());
+    };
+    super::exports::on_a_copy(s, p, move |s, _, out| {
+        let (bytes, pages) = export_within(s, i, format, dpi, out)?;
+        let answer = json!({"path": out.path, "pages": pages, "bytes": bytes.len()});
+        Ok(super::exports::Made::new(bytes, answer))
+    })
 }
 
 /// Derives generated labels from the public address before extracting a path or host. User
@@ -612,7 +617,9 @@ fn export_bytes_inner(
     let (mut frames_pictured, mut pages_pictured) = (Vec::new(), Vec::new());
     // What the page budget does to its pages' resolution, each said once (#3463).
     let mut scale_notes = Vec::<String>::new();
+    rustgis_data::progress::begin(n);
     for k in 0..n {
+        rustgis_data::progress::step(1).map_err(|e| e.to_string())?;
         if let Some(note) = page_scale(s, i, k, dpi, if format == "pdf" { "PDF" } else { "PNG" })
             && !scale_notes.contains(&note)
         {

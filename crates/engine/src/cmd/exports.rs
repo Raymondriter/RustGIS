@@ -596,6 +596,71 @@ impl Made {
     }
 }
 
+/// The work of an export whose file `build` makes from a copy of the session, on the thread it runs
+/// on: for a file made of much of the project, whose maker says things and draws as it goes. The
+/// copy shares the layers' rows and pixels, and what is said on it is said where the export lands.
+pub(crate) fn on_a_copy(
+    s: &Session,
+    p: &Value,
+    build: impl FnOnce(&mut Session, &Value, Output<'_>) -> Result<Made, String> + Send + 'static,
+) -> Result<Work, String> {
+    let path = super::ps(p, "path").ok_or("path is required")?.to_string();
+    let room = s.download_room()?;
+    let (copy, p) = (super::layout::preview::output_copy(s), p.clone());
+    Ok(Box::new(move || {
+        // Bound first, so it is dropped after the copy.
+        let (_rows, mut copy) = copy();
+        let (mut held, mut notes) = (None, rustgis_data::loss::Notes::new());
+        let written = build(&mut copy, &p, Output { path: &path, room }).and_then(|made| {
+            rustgis_data::progress::check().map_err(|e| e.to_string())?;
+            held = place(room.is_some(), &path, made.bytes)?;
+            notes = made.notes;
+            Ok(made.answer)
+        });
+        let ok = written.is_ok();
+        // Said again whole, so each keeps its translation and what it is of.
+        let said = copy.take_said(path.clone().into());
+        let mut wrote = drawn(&copy.project.maps, Vec::new(), written, path)?;
+        wrote.notes.extend(notes);
+        wrote.refused_notes.extend(said.iter().map(|n| rustgis_data::loss::Note { loss: n.loss(), text: n.text.clone(), tally: None }));
+        // The files of tile layers whose headers' losses it said: not said again as the map shows them.
+        let headers: Vec<_> = copy
+            .project
+            .maps
+            .iter()
+            .flat_map(|m| {
+                m.tiles.iter().filter(|t| !t.headers_said.is_empty()).map(|t| (m.instance_id(), t.instance_id(), t.headers_said.clone()))
+            })
+            .collect();
+        let exported = wrote.then.take();
+        wrote.then = Some(Box::new(move |s: &mut Session, answer: &mut Value| {
+            let mark = s.notice_mark();
+            for notice in said {
+                // The reliefs it says as they land are said here too (given back if it is withdrawn).
+                for relief in &notice.reliefs {
+                    s.reliefs_landing.remove(relief);
+                }
+                s.relay_notice(notice);
+            }
+            if ok {
+                for (map, tile, files) in headers {
+                    let live = s.project.maps.iter_mut().filter(|m| m.instance_id() == map).flat_map(|m| &mut m.tiles);
+                    for t in live.filter(|t| t.instance_id() == tile) {
+                        for file in files.iter().filter(|f| !t.headers_said.contains(*f)).cloned().collect::<Vec<_>>() {
+                            t.headers_said.push(file);
+                        }
+                    }
+                }
+                // What landed on the map meanwhile is said with the file, as a command says it.
+                s.notice_landed_rasters();
+                s.retain_written_notices(mark);
+            }
+            exported.map_or(Ok(()), |then| then(s, answer))
+        }));
+        Ok(Wrote { download: held, ..wrote })
+    }))
+}
+
 /// `command`'s file, made by `build` for the path it is given: written there, or, where files are
 /// downloaded ([`Session::downloads_files`]), offered as a download ([`download_command`]).
 pub(crate) fn file_command(
