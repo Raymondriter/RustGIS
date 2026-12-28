@@ -115,6 +115,14 @@ pub fn runs_in_background(command: &str) -> Option<(&'static str, &'static str)>
     background_export(command).map(|(id, name, _)| (id, name))
 }
 
+/// Why the background export `command` can't start with `p` (whose `path` may be the name a file
+/// is suggested by), as far as it is known without its work: asked before a person is asked where
+/// to save it.
+pub fn refusal(s: &Session, command: &str, p: &Value) -> Option<String> {
+    let (_, _, start) = background_export(command)?;
+    start(s, p).err()
+}
+
 /// The parameter naming the file a command or tool writes, and that file as given (#4005): its
 /// admission binds it, so the writers check it again as they write it ([`rustgis_data::open_guard`]),
 /// whether or not the command can list every other file it reads. A tool that makes a file writes
@@ -554,7 +562,14 @@ pub(crate) fn write_here(s: &mut Session, p: &Value, command: &str) -> CmdResult
     // The probe keeps authority checks at file commit even when the user cannot cancel this run.
     let control = if s.stoppable { rustgis_analysis::control::Control::stoppable() } else { rustgis_analysis::control::Control::new() };
     let (mut wrote, pending_cjk) = crate::render::rustgis_tiles::cache::with_still(still, || {
+        // Stopped with the run that called it too (a script's, a task's), whose probe its own
+        // control takes the place of.
+        let outer = rustgis_data::progress::current();
         let work = start(s, &p)?;
+        let work: Work = Box::new(move || {
+            let _stop = rustgis_data::progress::also_stop_with(outer);
+            work()
+        });
         let (res, hit) = built_with_fonts(command, || written_under(name, &control, work));
         Ok::<_, String>((res?, hit))
     })?;
@@ -596,12 +611,24 @@ impl Made {
     }
 }
 
+/// The sources of a copy's layers, each with its layer's incarnation.
+fn sources(copy: &mut Session) -> impl Iterator<Item = (u64, &mut rustgis_map::source::SourceLayer)> {
+    copy.project.maps.iter_mut().flat_map(|m| &mut m.layers).filter_map(|l| {
+        let instance = l.instance_id();
+        Some((instance, l.source.as_mut()?))
+    })
+}
+
 /// The work of an export whose file `build` makes from a copy of the session, on the thread it runs
 /// on: for a file made of much of the project, whose maker says things and draws as it goes. The
 /// copy shares the layers' rows and pixels, and what is said on it is said where the export lands.
+///
+/// One that `draws` its maps reports every layer whose source failed, as each is missing from the
+/// picture; another reports only those that fail as it is made.
 pub(crate) fn on_a_copy(
     s: &Session,
     p: &Value,
+    draws: bool,
     build: impl FnOnce(&mut Session, &Value, Output<'_>) -> Result<Made, String> + Send + 'static,
 ) -> Result<Work, String> {
     let path = super::ps(p, "path").ok_or("path is required")?.to_string();
@@ -610,6 +637,8 @@ pub(crate) fn on_a_copy(
     Ok(Box::new(move || {
         // Bound first, so it is dropped after the copy.
         let (_rows, mut copy) = copy();
+        let failed_before: std::collections::HashSet<u64> =
+            sources(&mut copy).filter(|(_, source)| !draws && source.error.is_some()).map(|(instance, _)| instance).collect();
         let (mut held, mut notes) = (None, rustgis_data::loss::Notes::new());
         let written = build(&mut copy, &p, Output { path: &path, room }).and_then(|made| {
             rustgis_data::progress::check().map_err(|e| e.to_string())?;
@@ -620,6 +649,9 @@ pub(crate) fn on_a_copy(
         let ok = written.is_ok();
         // Said again whole, so each keeps its translation and what it is of.
         let said = copy.take_said(path.clone().into());
+        for (_, source) in sources(&mut copy).filter(|(instance, _)| failed_before.contains(instance)) {
+            source.error = None;
+        }
         let mut wrote = drawn(&copy.project.maps, Vec::new(), written, path)?;
         wrote.notes.extend(notes);
         wrote.refused_notes.extend(said.iter().map(|n| rustgis_data::loss::Note { loss: n.loss(), text: n.text.clone(), tally: None }));
@@ -631,6 +663,14 @@ pub(crate) fn on_a_copy(
             .flat_map(|m| {
                 m.tiles.iter().filter(|t| !t.headers_said.is_empty()).map(|t| (m.instance_id(), t.instance_id(), t.headers_said.clone()))
             })
+            .collect();
+        // And the rasters whose reading it said, one still being read on the map among them.
+        let rasters: Vec<_> = copy
+            .project
+            .maps
+            .iter()
+            .flat_map(|m| &m.layers)
+            .filter_map(|l| Some((l.instance_id(), l.raster.clone().filter(|r| r.has_said_reading())?)))
             .collect();
         let exported = wrote.then.take();
         wrote.then = Some(Box::new(move |s: &mut Session, answer: &mut Value| {
@@ -649,6 +689,12 @@ pub(crate) fn on_a_copy(
                         for file in files.iter().filter(|f| !t.headers_said.contains(*f)).cloned().collect::<Vec<_>>() {
                             t.headers_said.push(file);
                         }
+                    }
+                }
+                for (instance, copied) in rasters {
+                    let live = s.project.maps.iter_mut().flat_map(|m| &mut m.layers).find(|l| l.instance_id() == instance);
+                    if let Some(raster) = live.and_then(|l| l.raster.as_mut()) {
+                        raster.reading_said_by(&copied);
                     }
                 }
                 // What landed on the map meanwhile is said with the file, as a command says it.

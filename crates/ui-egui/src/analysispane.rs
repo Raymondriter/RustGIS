@@ -2731,6 +2731,29 @@ fn settle_section(app: &mut RustGisApp) {
     }
 }
 
+/// Asks where to save the mesh of the raster `params` names, then writes it on another thread. A
+/// refusal is shown in the pane that asked, or as a notice once it shows another section.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn export_mesh(app: &mut RustGisApp, name: &str, mut params: Value) {
+    let section = app.workflow.section;
+    // By its id, as another raster may take its name while the file is asked for.
+    if let Ok(id) = app.session.layer_id(&params) {
+        params["layer"] = json!(id);
+    }
+    let asked = app.ask_export("imagery.mesh", params, name, ("obj", tl!("3D mesh")), move |app, ran| {
+        let error = ran.as_ref().err().cloned();
+        if app.workflow.section == section {
+            app.workflow.error = error;
+        } else if let Some(error) = error {
+            app.session.notify(error, true);
+        }
+        ran
+    });
+    if app.workflow.section == section {
+        app.workflow.error = asked.err();
+    }
+}
+
 /// Draws the active workflow form; raster functions share their step parameters with the
 /// Function Editor so Apply and Add Step honor the same choices.
 pub fn workflows(app: &mut RustGisApp, ui: &mut Ui, t: &Tokens) {
@@ -3954,22 +3977,8 @@ pub fn workflows(app: &mut RustGisApp, ui: &mut Ui, t: &Tokens) {
                     if app.services.download.is_some() {
                         app.workflow.error = app.run_offering("imagery.mesh", &name, params, None).err();
                     } else {
-                        let (section, owner) = (app.workflow.section, crate::dialogs::MapOwner::of(&app.session));
-                        let _ = app.ask_save(&name, &["obj"], tl!("3D mesh"), move |app, picked| {
-                            let Some(path) = picked else { return Ok(Value::Null) };
-                            if !owner.holds(&app.session) {
-                                crate::stale_pick(app, tl!("the project or map"));
-                                return Ok(Value::Null);
-                            }
-                            let mut params = params;
-                            params["path"] = json!(path);
-                            // Refused before it starts; what it says after is a notice.
-                            let error = app.run("imagery.mesh", params).err();
-                            if app.workflow.section == section {
-                                app.workflow.error = error;
-                            }
-                            Ok(Value::Null)
-                        });
+                        #[cfg(not(target_arch = "wasm32"))]
+                        export_mesh(app, &name, params);
                     }
                 }
             }

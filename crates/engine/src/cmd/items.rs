@@ -452,7 +452,7 @@ pub fn commands() -> Vec<C> {
             .export("Export To 3D File", export_3d_work).roles(&[]).effects(crate::policy::Effects::NONE.with(crate::policy::Effect::Files))
             .view()
             .when(need_feature_layer)
-            .params(r#"{"layer"?, "path": "*.obj|*.stl" (STL is triangles only: no lines; metres, no CRS), "heightField"?: field (extrusion height in metres), "height"?: metres, "zScale"?: number}"#),
+            .params(r#"{"layer"?, "path": "*.obj|*.stl" (STL is triangles only: no lines; metres, no CRS), "format"?: "obj"|"stl" (default as the path ends), "heightField"?: field (extrusion height in metres), "height"?: metres, "zScale"?: number}"#),
     ]
 }
 
@@ -1983,14 +1983,22 @@ pub(crate) fn names_place(v: &Value, keys: &[&str], depth: usize) -> bool {
     }
 }
 
-/// Writes a layer as a 3D model: Wavefront OBJ, or binary STL when `path` ends in `.stl`. Polygons
+/// Writes a layer as a 3D model: Wavefront OBJ, or binary STL when `format` says so or, without
+/// one, `path` ends in `.stl`. Polygons
 /// are extruded to a height, lines are polylines (OBJ only), points are small cubes. Coordinates
 /// are metres east and north of the layer's south-west corner.
 fn export_3d_work(s: &Session, p: &Value) -> Result<super::exports::Work, String> {
-    s.layer_id(p)?;
-    super::exports::on_a_copy(s, p, |s, p, out| {
+    let l = s.map().layer(s.layer_id(p)?).ok_or("no such layer")?;
+    height_field(l, p)?;
+    let stl = match ps(p, "format") {
+        None => ps(p, "path").is_some_and(|path| path.to_ascii_lowercase().ends_with(".stl")),
+        Some(format) if format.eq_ignore_ascii_case("stl") => true,
+        Some(format) if format.eq_ignore_ascii_case("obj") => false,
+        Some(_) => return Err("format is obj or stl".into()),
+    };
+    super::exports::on_a_copy(s, p, false, move |s, p, out| {
         let path = out.path;
-        let (bytes, answer, notes) = if path.to_ascii_lowercase().ends_with(".stl") {
+        let (bytes, answer, notes) = if stl {
             let (bytes, report, notes) = stl_bytes(s, p, out)?;
             let answer = json!({
                 "path": path, "bytes": bytes.len(), "triangles": report.triangles,
@@ -2146,12 +2154,17 @@ fn placed_extent(ds: &Dataset, to: &rustgis_data::raster::Reprojection) -> Resul
 /// Why a 3D export past its own limits is refused.
 const TOO_LARGE_3D: &str = "the 3D file would be too large; export fewer features";
 
+/// The field a 3D export's heights are taken from, if one is given.
+fn height_field(l: &Layer, p: &Value) -> Result<Option<usize>, String> {
+    field_param(p, "heightField")?.map(|n| l.dataset.field_index(n).ok_or_else(|| format!("no field '{n}'"))).transpose()
+}
+
 /// A feature layer as a mesh, for the file `out`: one for a download stops once it is estimated
 /// past what a file that fits can be.
 fn layer_mesh(s: &Session, p: &Value, keep_lines: bool, out: Output<'_>) -> Result<Mesh, String> {
     let id = s.layer_id(p)?;
     let l = s.map().layer(id).ok_or("no such layer")?;
-    let hf = field_param(p, "heightField")?.map(|n| l.dataset.field_index(n).ok_or_else(|| format!("no field '{n}'"))).transpose()?;
+    let hf = height_field(l, p)?;
     let base_h = f(p, "height").unwrap_or(1000.0).clamp(0.0, 1e7);
     let zs = f(p, "zScale").unwrap_or(1.0).clamp(0.0, 1e6);
     // A local engineering drawing as its map draws it, its metres on Web Mercator's plane (#1971).
@@ -2679,7 +2692,13 @@ pub fn saved_by(s: &Session, kind: &str, p: &Value) -> Option<Result<(&'static s
             _ => {
                 let l = s.map().layer(s.layer_id(p)?).ok_or("no such layer")?;
                 params.insert("layer".into(), json!(l.id));
-                if kind == "hostedImagery" { format!("{}_tiles", l.name) } else { l.name.clone() }
+                if kind == "hostedImagery" {
+                    format!("{}_tiles", l.name)
+                } else {
+                    // Whatever name its file is given.
+                    params.insert("format".into(), json!(kind));
+                    l.name.clone()
+                }
             }
         })
     })();
@@ -2871,7 +2890,7 @@ fn item_output_within(
 /// The work of a command that saves an item holding layers' features, which grows with them: made
 /// from a copy of the session ([`super::exports::on_a_copy`]).
 fn item_work(s: &Session, kind: &'static str, p: &Value) -> Result<super::exports::Work, String> {
-    super::exports::on_a_copy(s, p, move |s, p, out| {
+    super::exports::on_a_copy(s, p, false, move |s, p, out| {
         let (_, bytes, notes) = item_output_within(s, kind, p, out)?;
         let answer = json!({"path": out.path, "bytes": bytes.len()});
         Ok(super::exports::Made { notes, ..super::exports::Made::new(bytes, answer) })

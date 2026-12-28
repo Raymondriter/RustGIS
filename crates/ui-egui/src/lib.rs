@@ -3230,6 +3230,42 @@ impl RustGisApp {
         }
     }
 
+    /// Asks where to save the file of the background export `command`, then starts it with `params`
+    /// and that path; `then` takes what starting it answered. What it refuses without its work is
+    /// refused before the person is asked, and a file chosen once the map, or the layer `params`
+    /// names by id, is another isn't used.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn ask_export(
+        &mut self,
+        command: &'static str,
+        mut params: Value,
+        name: &str,
+        (ext, label): (&str, &str),
+        then: impl FnOnce(&mut RustGisApp, Result<Value, String>) -> Result<Value, String> + 'static,
+    ) -> Result<Value, String> {
+        params["path"] = json!(name);
+        if let Some(e) = rustgis_engine::cmd::exports::refusal(&self.session, command, &params) {
+            self.session.notify(e.clone(), true);
+            return Err(e);
+        }
+        let owner = dialogs::MapOwner::of(&self.session);
+        let instance = |s: &Session, params: &Value| {
+            let id = params["layer"].as_u64().and_then(|id| u32::try_from(id).ok())?;
+            s.map().layer(id).map(|l| l.instance_id())
+        };
+        let layer = instance(&self.session, &params);
+        self.ask_save(name, &[ext], label, move |app, picked| {
+            let Some(path) = picked else { return Ok(Value::Null) };
+            if !owner.holds(&app.session) || instance(&app.session, &params) != layer {
+                stale_pick(app, tl!("the project or map"));
+                return Ok(Value::Null);
+            }
+            params["path"] = json!(path);
+            let ran = app.run(command, params);
+            then(app, ran)
+        })
+    }
+
     /// Asks for a save path with the desktop's async picker, or the sync stub in tests; `then`
     /// runs with the chosen path, or `None` when cancelled.
     pub(crate) fn ask_save(
@@ -8296,17 +8332,7 @@ impl RustGisApp {
                     let (command, params, name) = saved.inspect_err(|e| self.session.notify(e.clone(), true))?;
                     let (ext, label) =
                         rustgis_engine::cmd::items::ITEMS.iter().find(|i| i.0 == kind).map_or(("json", "File"), |i| (i.1, i.2));
-                    let owner = dialogs::MapOwner::of(&self.session);
-                    return self.ask_save(&name, &[ext], tl!(label), move |app, picked| {
-                        let Some(path) = picked else { return Ok(Value::Null) };
-                        if !owner.holds(&app.session) {
-                            stale_pick(app, tl!("the project or map"));
-                            return Ok(Value::Null);
-                        }
-                        let mut params = params;
-                        params["path"] = json!(path);
-                        app.run(command, params)
-                    });
+                    return self.ask_export(command, params, &name, (ext, tl!(label)), |_, ran| ran);
                 }
                 // A field package makes an offline area first: one not saved after all goes again.
                 let areas = self.session.project.offline_areas.len();

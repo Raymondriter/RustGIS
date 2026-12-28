@@ -29718,7 +29718,10 @@ fn a_project_raster_downloaded_in_the_background_says_its_losses_once_it_lands()
     use rustgis_data::raster::cog::{Example, example_with};
     let clean = example_with(&Example { size: 64, tile: 16, classes: true, ..Example::default() });
     let lossy = example_with(&Example { size: 64, tile: 16, classes: true, no_table: true, ..Example::default() });
-    for (bucket, file, want) in [("s3-landing-lossy", lossy, 1), ("s3-landing-clean", clean, 0)] {
+    // Said by a time animation that waits for it to land too, and then not said again of the map.
+    for (bucket, file, want, export) in
+        [("s3-landing-lossy", lossy.clone(), 1, false), ("s3-landing-clean", clean, 0, false), ("s3-landing-exported", lossy, 1, true)]
+    {
         let pixels = rustgis_data::raster::read_bytes("classes.tif", &file).unwrap();
         let base = serve_s3_together(vec![("classes.tif", file)]);
         let mut s = Session::new(Project::default());
@@ -29742,6 +29745,12 @@ fn a_project_raster_downloaded_in_the_background_says_its_losses_once_it_lands()
             t.notices_since(mark).iter().filter(|n| n.text.ends_with("it is a palette image with no colour table: drawn grey")).count()
         };
         assert_eq!(said(&t), 0, "said before it landed");
+        if export {
+            t.run("time.set", &json!({"dates": ["2001-01-01", "2001-02-01"], "date": "2001-01-01"})).unwrap();
+            let zip = std::env::temp_dir().join(format!("rustgis-landing-steps-{}.zip", std::process::id()));
+            t.run("time.export", &json!({"path": zip, "width": 64, "height": 64})).unwrap();
+            std::fs::remove_file(&zip).unwrap();
+        }
         draw_until(&mut t, |t| rl(t).data.is_some());
         assert!(rl(&t).data.is_some(), "{:?}", rl(&t).error);
         assert_eq!(said(&t), want, "{:?}", t.notices_since(mark));

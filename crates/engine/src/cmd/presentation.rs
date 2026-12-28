@@ -198,7 +198,7 @@ fn export_work(s: &Session, p: &Value) -> Result<super::exports::Work, String> {
     } else {
         return Err("export to a .pdf, .html or .png file".into());
     };
-    super::exports::on_a_copy(s, p, move |s, _, out| {
+    super::exports::on_a_copy(s, p, true, move |s, _, out| {
         let (bytes, pages) = export_within(s, i, format, dpi, out)?;
         let answer = json!({"path": out.path, "pages": pages, "bytes": bytes.len()});
         Ok(super::exports::Made::new(bytes, answer))
