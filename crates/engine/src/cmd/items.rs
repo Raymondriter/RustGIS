@@ -1984,9 +1984,8 @@ pub(crate) fn names_place(v: &Value, keys: &[&str], depth: usize) -> bool {
 }
 
 /// Writes a layer as a 3D model: Wavefront OBJ, or binary STL when `format` says so or, without
-/// one, `path` ends in `.stl`. Polygons
-/// are extruded to a height, lines are polylines (OBJ only), points are small cubes. Coordinates
-/// are metres east and north of the layer's south-west corner.
+/// one, `path` ends in `.stl`. Polygons are extruded to a height, lines are polylines (OBJ only),
+/// points are small cubes. Coordinates are metres east and north of the layer's south-west corner.
 fn export_3d_work(s: &Session, p: &Value) -> Result<super::exports::Work, String> {
     let l = s.map().layer(s.layer_id(p)?).ok_or("no such layer")?;
     height_field(l, p)?;

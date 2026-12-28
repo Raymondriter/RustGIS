@@ -355,8 +355,8 @@ pub(crate) fn export_reach(input: &super::InputContext<'_>, p: &Value) -> crate:
 
 /// Renders every step (or those from `from` to `to`) and writes them as a GIF or a zip of PNGs.
 fn export_work(s: &Session, p: &Value) -> Result<super::exports::Work, String> {
-    // Files are written by the desktop app; the browser's go through its services.
-    if s.downloads_files() || cfg!(target_arch = "wasm32") {
+    // The browser leaves the encoder out ([`frames`]); a phone's file is offered to save.
+    if cfg!(target_arch = "wasm32") {
         return Err("exporting time animations needs the desktop app".into());
     }
     let lower = ps(p, "path").ok_or("path is required (a .gif, or a .zip of PNG frames)")?.to_ascii_lowercase();
