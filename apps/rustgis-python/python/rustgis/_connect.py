@@ -120,9 +120,9 @@ def _failure(text: str) -> Tuple[str, List[Dict[str, Any]]]:
         loss = {"code": loss} if isinstance(loss, str) else loss
         if isinstance(loss, dict) and loss.get("code"):
             code = str(loss["code"])
-            text = f"{loss.get('count', 1)} loss(es) before the command failed"
+            note = f"{loss.get('count', 1)} loss(es) before the command failed"
             # A code starts with its kind.
-            losses.append({"code": code, "kind": code.partition(".")[0], "text": text})
+            losses.append({"code": code, "kind": code.partition(".")[0], "text": note})
     return said, losses
 
 
@@ -411,10 +411,12 @@ class App(_Api):
         """
         size = (1024 if width is None else int(width), 640 if height is None else int(height))
         png = b""
+        content: Dict[str, Any] = {}
         if dpi in (None, 96) and all(64 <= side <= _MAX_VIEW for side in size):
             content = self._call("view_map", {"width": size[0], "height": size[1]})
             png = base64.b64decode(content.get("image", ""))
-        # A heavy picture comes smaller than asked, to fit a model's reply.
+        # A picture too heavy for a reply comes smaller than asked: it is drawn again, into a file,
+        # and what drawing the one set aside said is said of the one given instead.
         if len(png) >= 24 and struct.unpack(">II", png[16:24]) == size:
             self._notices.extend((str(text), False) for text in content["said"].get("notices") or [])
             _warn_losses(_Said(content["said"].get("losses") or []))  # type: ignore[arg-type]

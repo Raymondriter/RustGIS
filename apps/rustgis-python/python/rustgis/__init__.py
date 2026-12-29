@@ -837,7 +837,7 @@ class _Api:
         """
         if name is not None:
             params["name"] = name
-        return self.run("map.addTiles", url=url, **params)
+        return self.run("map.addTiles", url=self._path(url), **params)
 
     def add_pmtiles(
         self,
@@ -868,7 +868,7 @@ class _Api:
             params["layers"] = source_layers
         if style is not None:
             params["styleLayers"] = style
-        return self.add_tiles(self._path(url), name=name, **params)
+        return self.add_tiles(os.fspath(url), name=name, **params)
 
     def remove_layer(self, layer: Union[str, int, Layer]) -> None:
         """Removes a layer from the map (``undo`` brings it back).

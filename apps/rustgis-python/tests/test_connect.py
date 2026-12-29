@@ -199,6 +199,10 @@ def test_an_app_that_cant_be_reached_says_what_to_do(bridge, tmp_path, monkeypat
         assert any("dropped.legend" in note for note in error.value.__notes__)
     sent = b.requests[-1][1]["params"]["arguments"]
     assert sent == {"command": "project.open", "params": {"path": os.path.abspath("a.rgis")}}
+    for add in (app.add_tiles, app.add_pmtiles):
+        with pytest.warns(rustgis.DroppedWarning), pytest.raises(rustgis.RustGISError):
+            add("a.pmtiles")
+        assert b.requests[-1][1]["params"]["arguments"]["params"]["url"] == os.path.abspath("a.pmtiles")
     # What drawing the map lost comes with its code.
     png = b"\x89PNG\r\n\x1a\n" + bytes(8) + (64).to_bytes(4) + (80).to_bytes(4)
     loss = {"code": "approximated.raster-turn", "kind": "approximated", "text": "not turned", "action": ""}
