@@ -7325,7 +7325,7 @@ fn draw_frame_attempt(
                     None => raster::Place::Flat(&flat, &key),
                 };
                 // The turn is the flat map's, about the raster's centre on it.
-                if globe.is_some() && opacity > 0.0 && raster::turned(rl.style.rotation) {
+                if globe.is_some() && opacity > 0.0 && raster::turned(rl.style.rotation) && raster::reaches_view(data, view, place) {
                     approximations::raster_not_turned(&layer.name);
                 }
                 let stats = rl.masked_stats();
@@ -15616,23 +15616,31 @@ mod tests {
         use rustgis_data::loss::LossCode;
         let r = crate::testing::grid(rustgis_data::raster::Crs::WebMercator, (-150.0, 150.0), 10.0, (30, 30), |x, _| x).unwrap();
         let view = View { width: 100.0, height: 100.0, pixels_per_point: 1.0, camera: Camera::new(Coord::new(0.0, 0.0), 5.0), sky: false };
-        for (projection, rotation, said) in [
-            (rustgis_map::Projection::Globe, 30.0, true),
-            (rustgis_map::Projection::Globe, 360.0, false),
-            (rustgis_map::Projection::WebMercator, 30.0, false),
+        // The last is on the far side, so not drawn at all.
+        for (projection, rotation, lon, said) in [
+            (rustgis_map::Projection::Globe, 30.0, 0.0, true),
+            (rustgis_map::Projection::Globe, 360.0, 0.0, false),
+            (rustgis_map::Projection::WebMercator, 30.0, 0.0, false),
+            (rustgis_map::Projection::Globe, 30.0, 180.0, false),
         ] {
+            let mut view = view;
+            view.camera.center = rustgis_geom::lonlat_to_merc(Coord::new(lon, 0.0));
             let mut map = Map::new("Map");
             map.basemap = rustgis_map::Basemap::Blank;
             map.projection = projection.clone();
             let mut layer = rustgis_map::RasterLayer::from_path(r.clone(), "unused.tif");
             layer.style.rotation = rotation;
-            map.add_raster("relief", layer);
+            map.add_raster("relief", layer.clone());
+            map.add_raster("slope", layer);
             approximations::take();
             assert!(render(&mut map, &view).is_some());
             let notes = approximations::take();
             let told: Vec<_> = notes.iter().filter(|n| n.loss == Some(LossCode::ApproximatedRasterTurn)).collect();
-            assert_eq!(told.len(), usize::from(said), "{projection:?} at {rotation}: {notes:?}");
-            assert!(told.iter().all(|n| n.text.starts_with("relief: ")), "{told:?}");
+            assert_eq!(told.len(), usize::from(said), "{projection:?} at {rotation}, {lon}: {notes:?}");
+            assert!(
+                told.iter().all(|n| n.text.starts_with("the rotation of 2 raster layer(s) isn't drawn on the globe: relief, slope; ")),
+                "{told:?}"
+            );
         }
     }
 

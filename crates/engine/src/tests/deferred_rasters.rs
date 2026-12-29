@@ -1849,6 +1849,32 @@ fn removing_a_pending_raster_records_reason_and_preserves_shared_copy() {
     assert!(named.iter().any(|i| i.size.is_some()) && named.iter().all(|i| i.incomplete.is_none()), "{named:?}");
     assert!(s.open_reads.is_empty() && s.left_open_reads.is_empty());
 
+    // Two layers of one file: a read that fails while the other's layer is off the map still marks
+    // the file once Undo has brought that one back and it has landed.
+    let twice = dir.0.join("twice.rgis");
+    let mut whole = Session::new(Project::default());
+    whole.run("project.open", &json!({"path": path})).unwrap();
+    whole.run("layer.addData", &json!({"path": dir.0.join("dem.tif"), "name": "again"})).unwrap();
+    whole.run("project.saveAs", &json!({"path": twice})).unwrap();
+    let mut s = window();
+    let release = open_held(&mut s, &twice);
+    let reads: Vec<_> = s
+        .map()
+        .layers
+        .iter()
+        .filter_map(|l| Some((l.id, l.raster.as_ref()?.read_inputs_id()?, l.raster.as_ref()?.path.clone()?)))
+        .collect();
+    let [(first, ..), (_, other, file)] = reads.as_slice() else { panic!("two reads to land: {reads:?}") };
+    s.run("layer.remove", &json!({"layer": first})).unwrap();
+    let failed = crate::project_log::LandedOpenInput::new(s.opened, *other, file.clone(), Err("broken".to_string()));
+    s.landed_open_inputs.push(failed);
+    s.apply_landed_open_inputs(false);
+    assert!(s.open_reads.is_empty());
+    s.undo();
+    release.send(()).unwrap();
+    frames_until_all_landed(&mut s);
+    assert_eq!(marks(&s), ["read after the project showed: not listed (broken)"]);
+
     // Duplicating a map shares the pending read id; removing one copy must not settle it while the
     // surviving copy still owns it.
     let mut s = window();

@@ -109,8 +109,12 @@ impl Drop for Frame {
     }
 }
 
-/// Keeps `outcome` for the frame's end when one drawn in parts is under way: false when none is.
+/// Keeps `outcome` for the frame's end when one drawn in parts is under way: false when none is, or
+/// for a draw that isn't to be recorded ([`off_view`]).
 fn kept_for_frame(spec: &Spec, outcome: &FetchOutcome) -> bool {
+    if !recording() {
+        return false;
+    }
     PARTS.with(|p| {
         let mut p = p.borrow_mut();
         let Some(parts) = p.as_mut() else { return false };
@@ -591,6 +595,13 @@ mod tests {
             record_ready(&s);
             assert_eq!(fetch_error(&s), None);
         }
+        // A picture of elsewhere drawn meanwhile leaves the status alone, as outside a frame.
+        {
+            let _frame = frame();
+            let _elsewhere = off_view();
+            record_outcome(&s, &one);
+        }
+        assert_eq!(fetch_error(&s), None);
         // A part whose tiles came clears it, and so does a frame none of the layer falls in.
         for last in [FetchOutcome { ready: 1, ..FetchOutcome::default() }, none.clone()] {
             record_outcome(&s, &one);

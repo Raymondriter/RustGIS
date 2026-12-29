@@ -1304,6 +1304,12 @@ impl Session {
             rasters.filter_map(|r| Some((r.read_inputs_id()?, r.path.clone()?))).collect()
         };
         let now = pending(&self.project);
+        // Those brought back no longer count as failed, in the reads still set aside either.
+        let back: std::collections::BTreeSet<u64> =
+            self.left_open_reads.iter().filter(|l| l.opened == self.opened && now.contains_key(&l.read_id)).map(|l| l.read_id).collect();
+        for left in &mut self.left_open_reads {
+            left.failed.retain(|id| !back.contains(id));
+        }
         for left in std::mem::take(&mut self.left_open_reads) {
             if left.opened != self.opened || !now.contains_key(&left.read_id) {
                 self.left_open_reads.push(left);
@@ -1400,6 +1406,10 @@ impl Session {
             };
             if why.is_some() {
                 read.failed.insert(item.read_id);
+                // Kept with the file's reads set aside too: one brought back finds it failed.
+                for left in self.left_open_reads.iter_mut().filter(|l| l.opened == item.opened && l.path == key.1) {
+                    left.failed.insert(item.read_id);
+                }
             }
             let landing_finished = read.outstanding.is_empty();
             let landing_failed = !read.failed.is_empty();

@@ -20444,9 +20444,17 @@ fn pmtiles_archives_frame_the_map_on_their_bounds() {
     let c = center(&s);
     assert!((c.x + 19.0).abs() < 0.5 && (c.y - 65.0).abs() < 1.5, "{c:?}");
 
-    // A world archive leaves the map where it is.
+    // Asked to keep the view, an archive isn't framed (#5183).
     s.run("map.zoomToExtent", &json!({"extent": [0.0, 0.0, 10.0, 10.0]})).unwrap();
     let before = s.map().camera.center;
+    let path = iceland.display().to_string();
+    for (command, url) in [("map.addTiles", path.as_str()), ("layer.addUrl", "https://127.0.0.1:9/keep.pmtiles")] {
+        let r = s.run(command, &json!({"url": url, "zoom": false})).unwrap();
+        assert_eq!((&r["zoomed"], s.style_view.is_none()), (&json!(false), true), "{command}: {r}");
+        assert_eq!(s.map().camera.center, before, "{command}");
+    }
+
+    // A world archive leaves the map where it is.
     s.run("map.addTiles", &json!({"url": world.display().to_string()})).unwrap();
     wait(&mut s);
     assert_eq!(s.map().camera.center, before);

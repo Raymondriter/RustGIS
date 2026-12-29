@@ -1165,6 +1165,12 @@ fn screen_bounds(r: &Raster, view: &View, place: Place, direct: Option<&Reprojec
     })
 }
 
+/// Whether any of `r`'s bounds falls in `view`: false off its sides, and on a globe's far side.
+pub(crate) fn reaches_view(r: &Raster, view: &View, place: Place) -> bool {
+    screen_bounds(r, view, place, direct_of(r, place).as_ref())
+        .is_some_and(|((ax, ay), (bx, by))| ax.min(bx) < view.width && ax.max(bx) > 0.0 && ay.min(by) < view.height && ay.max(by) > 0.0)
+}
+
 /// Fractional bounds in the sampled grid, with the right and bottom edges excluded.
 struct SampleClip {
     cols: std::ops::Range<f64>,

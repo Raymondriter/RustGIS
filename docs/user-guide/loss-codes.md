@@ -1191,7 +1191,7 @@ Marks of an imported style were put nearer than QGIS puts them: a point's or a m
 
 A raster layer with a rotation set (Style, Rotation) was drawn without it on the globe, where a raster lies as its file places it. The rotation is kept.
 
-**Where you see it:** a map on the globe, or an export or layout map frame of one, with a raster layer turned by **Rotation** or `raster.rotation`. A map view says it once a project for each layer.
+**Where you see it:** a map on the globe, or an export or layout map frame of one, with a raster layer turned by **Rotation** or `raster.rotation`. One notice counts the layers and names them.
 
 **What to do:** Switch the map to a flat projection to see the raster turned, or set its rotation to 0.
 
