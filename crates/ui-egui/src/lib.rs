@@ -623,7 +623,8 @@ struct DataLink {
     probes: Vec<std::sync::Weak<std::sync::Mutex<Option<Result<bool, String>>>>>,
     zoomed: bool,
     /// The map (by instance) and its view when an archive of the link was added to be framed once
-    /// its header is read: a view changed since is the link's.
+    /// its header is read: a view changed since is the link's. One the user has moved meanwhile
+    /// counts too, so that the link's later files don't take the map away from where they went.
     framing: Option<(u64, rustgis_engine::map::Camera)>,
 }
 

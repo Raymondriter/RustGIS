@@ -216,7 +216,8 @@ impl FetchOutcome {
 
     /// Records one visible picture by its address, which another part of the frame may draw too
     /// (the bands of a tilted view overlap): counted once. `sparse`: a server without some tiles is
-    /// routine (a WMTS past its coverage), as it isn't for a WMS, which draws any area.
+    /// routine (a WMTS past its coverage), as it isn't for a WMS, which draws any area. The address
+    /// alone tells pictures apart, so the tile it is noted under is only a placeholder.
     pub fn record_picture(&mut self, url: &str, state: &crate::cache::State, sparse: bool) {
         let (state, error) = match state {
             crate::cache::State::Ready(_) => (TileState::Ready, None),

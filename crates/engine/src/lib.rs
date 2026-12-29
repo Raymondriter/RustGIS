@@ -1245,7 +1245,8 @@ pub struct Session {
     pub(crate) landed_open_inputs: Vec<project_log::LandedOpenInput>,
     /// The reads of that kind still to land, by the open and the file ([`Session::note_open_reads`]).
     pub(crate) open_reads: std::collections::BTreeMap<(u64, String), project_log::OpenRead>,
-    /// Those whose layer has left the map since, for Undo to bring back.
+    /// Those whose layer has left the map since, for Undo to bring back: at most one for each of
+    /// the rasters the open project was opened with.
     left_open_reads: Vec<project_log::LeftOpenRead>,
     /// Non-mark fingerprints already evicted past [`project_log::LOG_LIST_ITEMS`] for an open
     /// generation while deferred reads for that open are still outstanding, so a shared sidecar
