@@ -20468,10 +20468,13 @@ fn pmtiles_archives_frame_the_map_on_their_bounds() {
         assert_eq!(s.map().camera.center, before, "{command}");
     }
     // Added again so while its header is on its way, it no longer waits to be framed; another does.
+    // (A server that takes the request and never answers: one that refuses it ends the wait.)
+    let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let at = silent.local_addr().unwrap();
     for (again, waits) in [("slow", false), ("other", true)] {
-        s.run("map.addTiles", &json!({"url": "https://127.0.0.1:9/slow.pmtiles"})).unwrap();
+        s.run("map.addTiles", &json!({"url": format!("http://{at}/slow.pmtiles")})).unwrap();
         s.style_view = Some((s.map().tiles[0].clone(), s.map().camera, s.map().instance_id()));
-        s.run("map.addTiles", &json!({"url": format!("https://127.0.0.1:9/{again}.pmtiles"), "zoom": false})).unwrap();
+        s.run("map.addTiles", &json!({"url": format!("http://{at}/{again}.pmtiles"), "zoom": false})).unwrap();
         assert_eq!(s.style_view.is_some(), waits, "{again}");
         s.style_view = None;
     }

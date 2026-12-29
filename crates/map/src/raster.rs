@@ -1671,7 +1671,12 @@ impl RasterLayer {
     /// Whether what reading its pixels lost, or why it failed, has been said ([`Self::lost_unsaid`],
     /// [`Self::error_unsaid`]).
     pub fn has_said_reading(&self) -> bool {
-        self.lost_said || self.error_said
+        self.lost_said || self.said_its_error()
+    }
+
+    /// Whether the failure it has now was said, not only one before it.
+    fn said_its_error(&self) -> bool {
+        self.error.is_some() && self.error_said == self.error
     }
 
     /// `copy`, made of this layer, has said what reading its pixels lost or why it failed: not said
@@ -1691,8 +1696,8 @@ impl RasterLayer {
             self.look_lost = None;
             self.palette_lost = false;
         }
-        if copy.error_said && self.error == copy.error {
-            self.error_said = true;
+        if copy.said_its_error() && self.error == copy.error {
+            self.error_said.clone_from(&copy.error_said);
         }
     }
 
