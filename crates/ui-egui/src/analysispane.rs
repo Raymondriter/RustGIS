@@ -3074,17 +3074,19 @@ pub fn workflows(app: &mut RustGisApp, ui: &mut Ui, t: &Tokens) {
                 ui.add(egui::TextEdit::singleline(&mut app.workflow.number2).hint_text(tl!("radius m")).desired_width(80.0));
             });
             // How the ground along each ray is read.
-            ui.horizontal(|ui| {
-                ui.label(tl!("Ground heights"));
+            ui.horizontal_wrapped(|ui| {
+                let label = ui.label(tl!("Ground heights"));
                 let (nearest, between) = (tl!("Nearest cell"), tl!("Between cells (bilinear)"));
                 egui::ComboBox::from_id_salt("wf_v_heights")
                     .selected_text(if app.workflow.nearest_heights { nearest } else { between })
-                    .width(170.0)
+                    .width(crate::widgets::fit(ui, 180.0))
+                    .truncate()
                     .show_ui(ui, |ui| {
                         ui.selectable_value(&mut app.workflow.nearest_heights, false, between);
                         ui.selectable_value(&mut app.workflow.nearest_heights, true, nearest);
                     })
                     .response
+                    .labelled_by(label.id)
                     .on_hover_text(tl!(
                         "How the ground between the observer and a cell is read: the cell each point falls in, or between the cells' centres. Between cells is an estimate too, but closer on ground that bulges, a hill seen from its top, where the nearest cell can hide cells just inside the horizon."
                     ));
