@@ -175,6 +175,7 @@ computer's own addresses are taken.
 It has the methods of `Session`, with these differences:
 
 - `app.undo()` takes back only what was done through a connection, and `ui.*` commands are refused.
+- `project_json()` isn't there: `app.save("copy.rgis")` writes the project to a file.
 - Relative paths given to its methods are Python's, and `app.run(...)` sends paths as they are.
 - `to_geojson` and `to_geopandas` go through a temporary file the app writes, as `to_png` does past
   2048 pixels a side or at another `dpi`: at Ask or Project folder, that asks. They give the

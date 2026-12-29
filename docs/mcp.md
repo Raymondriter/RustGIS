@@ -300,10 +300,12 @@ token file is protected by your user profile's permissions, not by a mode of its
 Two extras are for programs rather than models (`rustgis.connect()` [in
 Python](python.md#the-open-desktop-app) uses both). A `RustGIS-Timeout` header, 5 to 600 seconds,
 sets how long the app may take to start the request and then to finish it, 60 without it. And
-`"_meta": {"rustgis/program": true}` in a `run_command` or `run_tool` call's parameters gives its
-result whole, as `{"result", "notices", "losses"}`, where a model's is cut to its budget; a result
-of more than 64 MB is left out, with `tooLarge` in its place. A server that reads it lists
-`rustgis/program` among its `experimental` capabilities. Neither changes what a call may do.
+`"_meta": {"rustgis/program": true}` in the `params` of a `tools/call` request (beside `name` and
+`arguments`) for `run_command` or `run_tool` gives its result whole, as `{"result", "notices",
+"losses"}`, where a model's is cut to its budget; a result of more than 64 MB is left out, with
+`tooLarge` in its place. For `view_map` it adds the `notices` and `losses` of drawing the picture as
+`structuredContent`. A server that reads it lists `rustgis/program` among its `experimental`
+capabilities. Neither changes what a call may do.
 
 An agent the app starts itself gets a run-scoped token instead of the relay's own:
 `rustgis-cli mcp --attach PORT --token-file FILE`. Each such grant carries its own file and network

@@ -16,7 +16,6 @@ import os
 import re
 import struct
 import tempfile
-import warnings
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlsplit
 
@@ -97,6 +96,34 @@ def connect(url: Optional[str] = None, token: Optional[str] = None, *, timeout: 
     url = url or os.environ.get(URL_ENV) or f"http://127.0.0.1:{port}/mcp"
     token = token or os.environ.get(TOKEN_ENV) or _read_token(token_file)
     return App(url, token, timeout=timeout)
+
+
+def _failure(text: str) -> Tuple[str, List[Dict[str, Any]]]:
+    """A failed call's error and the losses it reports, which the app adds as a last line of JSON.
+
+    Args:
+        text: The reply's text.
+
+    Returns:
+        The error without that line, and the losses: none when there is no such line.
+    """
+    said, _, line = text.rpartition("\n")
+    if not line.startswith("losses: ["):
+        return text, []
+    try:
+        listed = json.loads(line[len("losses: ") :])
+    except ValueError:
+        return text, []
+    losses = []
+    # The shortest form of the list holds the codes alone.
+    for loss in listed:
+        loss = {"code": loss} if isinstance(loss, str) else loss
+        if isinstance(loss, dict) and loss.get("code"):
+            code = str(loss["code"])
+            text = f"{loss.get('count', 1)} loss(es) before the command failed"
+            # A code starts with its kind.
+            losses.append({"code": code, "kind": code.partition(".")[0], "text": text})
+    return said, losses
 
 
 def _read_token(path: Optional[str]) -> str:
@@ -246,7 +273,8 @@ class App(_Api):
             arguments: Its arguments.
 
         Returns:
-            ``{"text": ..., "image": ...}``: the text and the picture the reply holds.
+            ``{"text": ..., "image": ..., "said": ...}``: the text and the picture the reply holds,
+            and for a picture the ``notices`` and ``losses`` of drawing it.
 
         Raises:
             RustGISError: When the call fails, with the app's message, code, subject and outcome.
@@ -258,13 +286,16 @@ class App(_Api):
                 content["text"] = item.get("text", "")
             elif item.get("type") == "image":
                 content["image"] = item.get("data", "")
+        parts = result.get("structuredContent") or {}
         if result.get("isError"):
-            error = RustGISError(content.get("text") or "the call failed")
-            parts = result.get("structuredContent") or {}
+            text, losses = _failure(content.get("text") or "the call failed")
+            error = RustGISError(text)
             for part in ("code", "subject", "outcome"):
                 setattr(error, part, parts.get(part))
             self._notices.append((str(error), True))
+            _warn_losses(_Said(losses), error)  # type: ignore[arg-type]
             raise error
+        content["said"] = parts
         return content
 
     def run(self, command: str, params: Optional[Dict[str, Any]] = None, /, **kwargs: Any) -> Any:
@@ -301,6 +332,14 @@ class App(_Api):
             )
         return reply.get("result")
 
+    def open(self, path: PathLike) -> Any:
+        """Opens a project file (``.rgis``) in the app, replacing the current project.
+
+        Args:
+            path: The project file.
+        """
+        return self.load_project(path)
+
     def notices(self) -> List[Tuple[str, bool]]:
         """What this connection's calls have reported since the last call: warnings about a file, a
         tool's summary, and so on. What the app says of anything else isn't here.
@@ -323,7 +362,7 @@ class App(_Api):
             path: The path or address.
         """
         text = os.fspath(path)
-        if re.match(r"[A-Za-z][A-Za-z0-9+.-]+:", text) or text.startswith("/vsi"):
+        if re.match(r"[A-Za-z][A-Za-z0-9+.:-]*://", text) or text.startswith("/vsi"):
             return text
         return os.path.abspath(os.path.expanduser(text))
 
@@ -375,12 +414,11 @@ class App(_Api):
         if dpi in (None, 96) and all(64 <= side <= _MAX_VIEW for side in size):
             content = self._call("view_map", {"width": size[0], "height": size[1]})
             png = base64.b64decode(content.get("image", ""))
-            _, _, said = content.get("text", "").partition(" Drawing it said: ")
-            for text in said.split(" | ") if said else []:
-                self._notices.append((text, False))
-                warnings.warn(text, UserWarning, stacklevel=2)
         # A heavy picture comes smaller than asked, to fit a model's reply.
-        if len(png) < 24 or struct.unpack(">II", png[16:24]) != size:
+        if len(png) >= 24 and struct.unpack(">II", png[16:24]) == size:
+            self._notices.extend((str(text), False) for text in content["said"].get("notices") or [])
+            _warn_losses(_Said(content["said"].get("losses") or []))  # type: ignore[arg-type]
+        else:
             with tempfile.TemporaryDirectory(prefix="rustgis-") as folder:
                 file = os.path.join(folder, "map.png")
                 asked: Dict[str, Any] = {"path": file, "width": size[0], "height": size[1]}

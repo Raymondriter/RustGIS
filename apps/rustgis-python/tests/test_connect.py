@@ -2,8 +2,10 @@
 these run against the same server from the command line (``rustgis-cli mcp``), which speaks on
 standard input and output, behind the app's HTTP."""
 
+import base64
 import http.server
 import json
+import os
 import subprocess
 import sys
 import threading
@@ -113,7 +115,9 @@ def test_the_open_project_has_the_sessions_methods(app, tmp_path, monkeypatch):
     assert app.add_data("sites.geojson").count == 1
     app["sites"].to_file("out.geojson")
     assert (tmp_path / "out.geojson").exists()
-    assert app._path("https://example.com/a.tif") == "https://example.com/a.tif"
+    for address in ["https://example.com/a.tif", "s3://bucket/a.tif", "pmtiles:https://example.com/a.pmtiles", "/vsicurl/x"]:
+        assert app._path(address) == address
+    assert app._path("site:north.geojson") == str(tmp_path / "site:north.geojson")
 
     for asked, size in [({}, (1024, 640)), ({"width": 300, "height": 200}, (300, 200)), ({"width": 2400, "height": 100}, (2400, 100))]:
         png = app.to_png(tmp_path / "map.png", **asked)
@@ -179,6 +183,34 @@ def test_an_app_that_cant_be_reached_says_what_to_do(bridge, tmp_path, monkeypat
         answers["tools/call"] = (status, {"error": why})
         with pytest.raises(rustgis.RustGISError, match=why):
             app.run("info.project")
+    # A command that failed after losing something it couldn't take back says both, however short
+    # the app had to make the list.
+    for listed in [[{"code": "dropped.legend", "kind": "dropped", "count": 1, "action": "Use another."}], ["dropped.legend"]]:
+        failed = {"content": [{"type": "text", "text": f"no such file\nlosses: {json.dumps(listed)}"}], "isError": True}
+        answers["tools/call"] = {**failed, "structuredContent": {"code": "error.file-not-found"}}
+        with pytest.warns(rustgis.DroppedWarning) as said, pytest.raises(rustgis.RustGISError) as error:
+            app.open("a.rgis")
+        assert [w.message.code for w in said] == ["dropped.legend"]
+        assert (str(error.value), error.value.code) == ("no such file", "error.file-not-found")
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", rustgis.DataLossWarning)
+            with pytest.raises(rustgis.RustGISError) as error:
+                app.open("a.rgis")
+        assert any("dropped.legend" in note for note in error.value.__notes__)
+    sent = b.requests[-1][1]["params"]["arguments"]
+    assert sent == {"command": "project.open", "params": {"path": os.path.abspath("a.rgis")}}
+    # What drawing the map lost comes with its code.
+    png = b"\x89PNG\r\n\x1a\n" + bytes(8) + (64).to_bytes(4) + (80).to_bytes(4)
+    loss = {"code": "approximated.raster-turn", "kind": "approximated", "text": "not turned", "action": ""}
+    answers["tools/call"] = {
+        "content": [{"type": "image", "data": base64.b64encode(png).decode()}, {"type": "text", "text": "The map."}],
+        "structuredContent": {"notices": ["not turned"], "losses": [loss]},
+        "isError": False,
+    }
+    app.notices()
+    with pytest.warns(rustgis.ApproximatedWarning, match="not turned") as said:
+        assert app.to_png(width=64, height=80) == png
+    assert [w.message.code for w in said] == ["approximated.raster-turn"] and app.notices() == [("not turned", False)]
     text = json.dumps({"result": None, "notices": [], "losses": [], "tooLarge": 64 << 20})
     answers["tools/call"] = {"content": [{"type": "text", "text": text}], "isError": False}
     with pytest.raises(rustgis.RustGISError, match="ran, but its result is more than the 64 MB"):

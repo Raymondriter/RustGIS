@@ -102,7 +102,9 @@ const RESOURCE_NOT_FOUND: i64 = -32002;
 
 /// What a program sets to true in a `tools/call`'s `_meta` to have a command's result whole
 /// ([`tools::Reply::Whole`]), and the experimental capability that says the server reads it.
-/// Only `run_command` and `run_tool` do. It changes the reply's form, nothing the call may do.
+/// Only `run_command` and `run_tool` do, and `view_map`, which gives what drawing it said apart. It
+/// changes the reply's form, nothing the call may do. No tool's description or instructions name it,
+/// so a model isn't told of it; a client that sends it asks for up to [`tools::MAX_WHOLE`] itself.
 pub(crate) const PROGRAM: &str = "rustgis/program";
 
 /// How a `tools/call` with `params` is replied to.
@@ -420,14 +422,22 @@ impl Server {
         let call = ToolCall { id: request.into(), name: name.into(), args: args.clone() };
         let result = match name {
             "view_map" => {
-                return match tools::view_map(s, &call, scope, permit) {
-                    Ok((caption, image)) => json!({
-                        "content": [
-                            {"type": "image", "data": image.base64(), "mimeType": "image/png"},
-                            {"type": "text", "text": caption},
-                        ],
-                        "isError": false,
-                    }),
+                let (drawn, notices, losses) = tools::saying(s, |s| tools::view_map(s, &call, scope, permit));
+                return match drawn {
+                    Ok((caption, image)) => {
+                        let mut reply = json!({
+                            "content": [
+                                {"type": "image", "data": image.base64(), "mimeType": "image/png"},
+                                {"type": "text", "text": caption},
+                            ],
+                            "isError": false,
+                        });
+                        // A program has what drawing it said apart, with the losses' codes.
+                        if form == tools::Reply::Whole {
+                            reply["structuredContent"] = json!({"notices": notices, "losses": losses});
+                        }
+                        reply
+                    }
                     Err(e) => failed(&e.into(), false),
                 };
             }
