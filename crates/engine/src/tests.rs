@@ -6627,7 +6627,7 @@ fn every_drawing_of_the_map_says_a_layer_drawn_without_its_cast_shadows() {
     let path = |name: &str| dir.0.join(name).display().to_string();
     let draws: Vec<(&str, Box<dyn Fn(&mut Session)>)> = vec![
         ("map image", Box::new(|s| drop(crate::cmd::share::map_png(s, Some(200.0), Some(150.0), None).unwrap()))),
-        ("map PDF", Box::new(|s| drop(crate::cmd::share::map_pdf(s, 72.0).unwrap()))),
+        ("map PDF", Box::new(|s| drop(s.run("share.exportMap", &json!({"path": path("map.pdf"), "dpi": 72})).unwrap()))),
         (
             "map export",
             Box::new(|s| drop(s.run("share.exportMap", &json!({"path": path("map.png"), "width": 200, "height": 150})).unwrap())),
