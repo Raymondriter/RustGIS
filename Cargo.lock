@@ -5622,6 +5622,7 @@ version = "0.13.0"
 dependencies = [
  "pyo3",
  "pyo3-build-config",
+ "rustgis-assistant",
  "rustgis-cli",
  "rustgis-data",
  "rustgis-engine",
