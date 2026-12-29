@@ -2151,6 +2151,9 @@ struct Reduced {
 impl Reduced {
     fn of(run: ReduceRun) -> Result<Reduced, String> {
         let raster = run.run(&std::sync::atomic::AtomicBool::new(false), &std::sync::atomic::AtomicUsize::new(0))?;
+        // The last look at Cancel: writing the GeoTIFF is one step, of one band of at most
+        // MAX_REDUCE_CELLS cells.
+        rustgis_data::progress::check().map_err(|e| e.to_string())?;
         let tif = zarr::write_project_slice(&raster).map_err(|e| e.to_string())?;
         Ok(Reduced { run, raster, tif })
     }

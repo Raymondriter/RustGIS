@@ -5753,7 +5753,12 @@ impl RustGisApp {
             // Preparing every layer's geometry goes over all of it, a plugin's Python and packages
             // are downloaded, and a Zarr summary reads a slice a date: on that thread too, with
             // Cancel (#2008).
-            if let Some(command) = ["cache.fill", "cache.auto", "plugin.prepare", "zarr.reduce"].into_iter().find(|command| *command == id)
+            // Turning Auto Cache off fills nothing, so it doesn't wait behind the reads there are.
+            let turns_off =
+                id == "cache.auto" && !params.get("on").and_then(rustgis_engine::cmd::bool_value).unwrap_or(!self.session.auto_cache);
+            if !turns_off
+                && let Some(command) =
+                    ["cache.fill", "cache.auto", "plugin.prepare", "zarr.reduce"].into_iter().find(|command| *command == id)
             {
                 return readjob::run(self, command, params);
             }

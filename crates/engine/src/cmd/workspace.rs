@@ -511,6 +511,7 @@ pub(crate) struct Filled {
 
 /// Projects the layers a fill would, on the thread that runs the read: `None` when every layer is
 /// ready. It looks at Cancel between layers, each projected in one go, as drawing it does.
+#[cfg(not(target_arch = "wasm32"))]
 fn fill_ahead(s: &Session) -> Option<super::reads::ReadWork> {
     let mut maps = Vec::new();
     let mut pieces = Vec::new();
@@ -541,10 +542,31 @@ fn fill_ahead(s: &Session) -> Option<super::reads::ReadWork> {
     }))
 }
 
-/// [`fill_cache`], with what [`fill_ahead`] projected when the app ran it first.
+/// The browser has no thread for it: the command fills.
+#[cfg(target_arch = "wasm32")]
+fn fill_ahead(_: &Session) -> Option<super::reads::ReadWork> {
+    None
+}
+
+/// [`fill_cache`], with what [`fill_ahead`] projected when the app ran it first. A layer whose
+/// geometry or projection changed meanwhile is projected here, on this thread and without Cancel,
+/// as drawing the next frame would; its old copy goes first, so the two are never held together. A
+/// datum grid that arrived meanwhile makes held layers' copies again the same way, and is the one
+/// case where both copies are held until the fill is done.
 fn land_fill(s: &mut Session) -> Result<usize, String> {
-    let _filled = super::reads::take::<Result<Filled, String>>(s, FILLING).transpose()?;
-    Ok(fill_cache(s))
+    let mut filled = super::reads::take::<Result<Filled, String>>(s, FILLING).transpose()?;
+    if let Some(filled) = &mut filled {
+        filled.layers.retain(|copy| {
+            s.project.maps.iter().any(|m| {
+                copy.is_cached(&m.projection.code())
+                    && m.layers.iter().any(|l| !l.is_raster() && l.dataset.features.shares_geometry(&copy.dataset.features))
+            })
+        });
+    }
+    let n = fill_cache(s);
+    // Held until the layers have taken its copies.
+    drop(filled);
+    Ok(n)
 }
 
 /// Fills every layer's projected geometry cache. After a change of projection it runs with the

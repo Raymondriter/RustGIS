@@ -3736,6 +3736,16 @@ mod tests {
         app.run("cache.auto", json!({"on": true})).unwrap();
         landed(&mut app, 60);
         assert!(app.session.auto_cache && filled(&app));
+        // Turned off, by name or by the button's toggle, while another read runs: at once.
+        for off in [json!({"on": false}), Value::Null] {
+            app.session.auto_cache = true;
+            app.run("cache.empty", Value::Null).unwrap();
+            app.run("cache.fill", Value::Null).unwrap();
+            assert!(app.reads.job.is_some());
+            app.run("cache.auto", off).unwrap();
+            assert!(!app.session.auto_cache);
+            landed(&mut app, 60);
+        }
     }
 
     /// A database read in place: it applies a definition query exactly as it reads, and measures

@@ -51212,28 +51212,38 @@ fn a_fill_run_ahead_is_taken_by_the_layers() {
     use rustgis_analysis::control::Control;
     use rustgis_map::Shapes;
     let mut s = world();
+    // A second map, in another projection: a fill goes over every map.
+    let mut other = s.map().clone();
+    other.name = "Other".into();
+    other.projection = rustgis_map::Projection::from_code("mollweide").unwrap();
+    s.project.maps.push(other);
     let stopped = Control::new();
     stopped.cancel();
     assert!(read_ahead(&mut s, "cache.auto", &json!({"on": true})).unwrap().run(&stopped).is_err());
     assert!(!s.auto_cache && s.map().layers.iter().all(|l| l.projected_cache().is_empty()));
 
     let read = read_ahead(&mut s, "cache.fill", &Value::Null).unwrap().run(&Control::new()).unwrap();
-    let copies = |layers: &[rustgis_map::Layer]| -> Vec<(u32, usize)> {
+    let copies = |layers: &mut dyn Iterator<Item = &rustgis_map::Layer>| -> Vec<(u32, usize)> {
         layers
-            .iter()
             .filter_map(|l| match l.projected_cache() {
                 Shapes::Copies(c) if !c.is_empty() => Some((l.id, c.as_ptr() as usize)),
                 _ => None,
             })
             .collect()
     };
-    assert!(copies(&s.map().layers).is_empty(), "nothing lands before the command runs");
-    let made = copies(&prepared::<Result<Filled, String>>(&read).unwrap().as_ref().unwrap().layers);
-    assert!(made.len() >= 4, "{made:?}");
+    assert!(copies(&mut s.project.maps.iter().flat_map(|m| &m.layers)).is_empty(), "nothing lands before the command runs");
+    let made = copies(&mut prepared::<Result<Filled, String>>(&read).unwrap().as_ref().unwrap().layers.iter());
+    assert!(made.len() >= 8, "both maps: {made:?}");
     read_land(&mut s, read).unwrap();
-    assert_eq!(copies(&s.map().layers), made, "the worker's copies");
+    assert_eq!(copies(&mut s.project.maps.iter().flat_map(|m| &m.layers)), made, "the worker's copies");
     // Every layer ready: nothing is left to run ahead.
     assert!(!read_ahead(&mut s, "cache.fill", &Value::Null).unwrap().reads());
+    // A projection changed while the fill ran: its layers are ready in the new one all the same.
+    s.run("cache.empty", &Value::Null).unwrap();
+    let read = read_ahead(&mut s, "cache.fill", &Value::Null).unwrap().run(&Control::new()).unwrap();
+    s.run("map.projection", &json!({"type": "robinson"})).unwrap();
+    read_land(&mut s, read).unwrap();
+    assert!(s.map().layers.iter().filter(|l| !l.is_raster()).all(|l| l.is_cached("robinson")));
 }
 
 /// A sheet's footer lines its right column up with a legend at the right of the frame, between
