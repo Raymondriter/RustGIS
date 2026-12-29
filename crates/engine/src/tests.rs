@@ -31574,6 +31574,26 @@ fn a_zarr_variable_summarised_over_time() {
     let r = s.run("zarr.reduce", &json!({"layer": late, "stat": "max", "name": "warmest"})).unwrap();
     assert_eq!(first(&s, &r), 208.0);
     assert!(s.map().layer_by_name("warmest").is_some());
+    // Run ahead on a thread of its own, as the app does, it adds the same layer; cancelled, none
+    // (#2008).
+    {
+        use crate::cmd::reads::{read_ahead, read_land};
+        use rustgis_analysis::control::Control;
+        let p = json!({"layer": late, "stat": "max", "name": "warmest, ahead"});
+        let layers = s.map().layers.len();
+        let stopped = Control::new();
+        stopped.cancel();
+        assert!(read_ahead(&mut s, "zarr.reduce", &p).unwrap().run(&stopped).is_err());
+        let control = Control::new();
+        let read = read_ahead(&mut s, "zarr.reduce", &p).unwrap().run(&control).unwrap();
+        assert_eq!(s.map().layers.len(), layers, "nothing is added before it lands");
+        let r = read_land(&mut s, read).unwrap();
+        assert_eq!((first(&s, &r), &r["steps"]), (208.0, &json!(2)));
+        // What it refuses is said as the command says it.
+        let bad = json!({"layer": late, "stat": "mode"});
+        let read = read_ahead(&mut s, "zarr.reduce", &bad).unwrap().run(&Control::new()).unwrap();
+        assert!(read_land(&mut s, read).unwrap_err().contains("cube.reduce"));
+    }
     // Kept in the project as a GeoTIFF, read again.
     let text = serde_json::to_string(&s.project).unwrap();
     let mut t = Session::new(Project::default());

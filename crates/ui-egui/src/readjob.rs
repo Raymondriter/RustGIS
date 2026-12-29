@@ -783,6 +783,7 @@ fn called<'a>(command: &str, what: &'a str) -> &'a str {
         (true, "layer.sizeBy") => tl_raw!("Size by Field"),
         (true, "cache.fill" | "cache.auto") => tl_raw!("Fill Cache"),
         (true, "plugin.prepare") => tl_raw!("Prepare Plugin Environment"),
+        (true, "zarr.reduce") => tl_raw!("Summarise Zarr Over Time"),
         (true, "layer.zoomTo") => tl_raw!("Zoom To Layer"),
         (true, "map.zoomFull") => tl_raw!("Full Extent"),
         (true, "layout.frameZoom") => tl_raw!("Zoom Frame"),

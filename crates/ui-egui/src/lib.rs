@@ -5750,9 +5750,11 @@ impl RustGisApp {
             if id == "layer.sizeBy" {
                 return readjob::run(self, "layer.sizeBy", params);
             }
-            // Preparing every layer's geometry goes over all of it, and a plugin's Python and
-            // packages are downloaded: on that thread too, with Cancel (#2008).
-            if let Some(command) = ["cache.fill", "cache.auto", "plugin.prepare"].into_iter().find(|command| *command == id) {
+            // Preparing every layer's geometry goes over all of it, a plugin's Python and packages
+            // are downloaded, and a Zarr summary reads a slice a date: on that thread too, with
+            // Cancel (#2008).
+            if let Some(command) = ["cache.fill", "cache.auto", "plugin.prepare", "zarr.reduce"].into_iter().find(|command| *command == id)
+            {
                 return readjob::run(self, command, params);
             }
             // The ribbon's Cancel stops the fill it was pressed for as well as the automatic ones.
