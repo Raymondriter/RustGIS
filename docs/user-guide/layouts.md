@@ -550,6 +550,8 @@ Layouts open as tabs next to the maps; while one is open, its groups lead the Pu
   they need to be; where there is no room for both, neither is drawn, and the same places say so.
   Its profile takes `"x"`, `"y"`, `"w"` and `"h"` (mm) instead of a side, its distance axis
   counting from A along the ground, and it is read even on a tilted frame or the globe.
+  `"ticks": 5` marks a section every 5 km of ground from its A end (the first 100 marks; more are
+  counted in a notice), on the frame and on its profile's curve; `null` removes them.
 - **Profiles**: **Profile** in *Publish › Map Surrounds* draws, beside a frame, the profile of a
   raster along one of its section lines (#2863): under or over the frame for a horizontal line,
   right or left of it for a vertical one. It is lined up with the map: each sample is read at its
@@ -580,6 +582,11 @@ Layouts open as tabs next to the maps; while one is open, its groups lead the Pu
   scale against the horizontal one, the raster's values taken as metres: the value axis then runs
   as high as the box holds, `"max"` isn't read, and samples over the top are drawn flat there,
   which a notice and exports say.
+  `"scale": "frame"` makes a profile of a line or path section as wide as the section's ground
+  length at its frame's scale (the map's scale at the frame's centre), so the two share a
+  horizontal scale; it follows the frame's scale, and a width given isn't used. Past the widest an
+  element can be (5 m) it is held, and said. A profile beside its frame needs none: it is at the
+  map's scale already.
   `"fills": {"layer": "Geology"}` colours the area under the curve where the section line crosses
   a polygon layer of the frame's map: each part in the colour the layer draws its polygon (its
   patterns aren't drawn, which a notice says), `"fill"` elsewhere. Only the polygons the map
@@ -1780,7 +1787,7 @@ Layouts open as tabs next to the maps; while one is open, its groups lead the Pu
   one for each element, named after it, and inside a map frame's, one for each map layer and one
   for each layer's labels (`Labels: <layer>`), one for the frame's grid and one for its section lines. A map series' pages
   share them. `"pdf": {"layers": false}` on `layout.export` leaves them out. The map view's PDF
-  (Publish › Print Map) has its map layers and labels as layers too.
+  (Publish › Print Map, or Export Map to a `.pdf`) has its map layers and labels as layers too.
   A PDF is also a GeoPDF: each map frame is georeferenced (an ISO 32000 geospatial viewport, the
   form GDAL, QGIS, Acrobat and Avenza read), with its map's coordinate system as WKT and its EPSG
   code when it has one, so a reader shows coordinates and measures in it, and GDAL or QGIS open the
@@ -1970,9 +1977,17 @@ previews, edits and plays it.
 
 **Analyze › New Notebook** starts a notebook of text and command cells; **Add and Open** opens a
 RustGIS (`.rgisnb`) or Jupyter (`.ipynb`) notebook. A command cell runs one command per line
-(`id {json}` or `id={json}`, as in scripts) and shows each command's result beneath it. Notebooks save in
-either format. On the desktop, a run's tools, routes, simulations and queries are worked out in the
-background first, as a script's are: the status bar shows **Run Cells** and **Cancel**, and a
+(`id {json}` or `id={json}`, as in scripts) and shows each command's result beneath it, as
+`name: value`. The number beside a cell that ran (**Commands [3]**) counts the notebook's runs, as in
+Jupyter; an `.ipynb` file keeps it, and a project or `.rgisnb` file keeps only the numbers a cell
+came with from Jupyter.
+**Shift+Enter** runs the cell and goes on to the next, adding one after the last. A text cell shows
+its Markdown (one longer than 20,000 characters shows its source): **Edit** or a double-click opens
+it for writing, and Shift+Enter or a click elsewhere closes it. **Move Up** and **Move Down** rearrange the
+cells, and **Clear Outputs** forgets every result (`notebook.moveCell` and `notebook.clearOutputs` in
+scripts).
+Notebooks save in either format. On the desktop, a run's tools, routes, simulations and queries are
+worked out in the background first, as a script's are: the status bar shows **Run Cells** and **Cancel**, and a
 cancelled run adds nothing. From the first command of any other kind, the rest holds the window until
 it finishes. The Notebook pane opens beside the map, on half of the room right of the left
 pane (at least 320 points where the window allows); drag its edge to give the notebook or the

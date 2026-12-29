@@ -817,6 +817,36 @@ archive's `sourceLayers` once its header is read, and `map.setTiles` takes `"hid
 ["roads", …]`, the source layers switched off (`[]` or `null` shows them all again). Switching one
 off is an edit to undo, and a project keeps which are off.
 
+Right-click the archive and choose **Format source layers…**. Pick a source layer in **Format**
+to change its polygon fill and outline, line colour and width, point size (diameter in pixels),
+point fill and stroke, and the opacity of each rule. **Varies** means the value depends on
+the feature or zoom: edit it or click **Use value** to replace the expression with the
+fixed value shown. Other settings,
+including filters and labels, stay in place. Add a fill, stroke or points where the style has
+none for that source. **Reset archive style** removes the custom rules for the whole archive
+without switching any layers on or off. Undo reverses an edit; saving the project keeps it.
+
+Open **Attribute filter** to limit that source's features. Enter an attribute name, choose a
+comparison and type a value, then **Apply filter**. For example, `class == park` keeps parks;
+`rank <= 3` compares numbers. Quote text that looks like a number or a boolean, such as `"3"`.
+Features without the attribute are left out, even with `!=`. The condition applies to shapes,
+labels, Identify and pop-ups in addition to the style's own filters. **Clear filter** removes
+only the condition you added. Add a drawing rule first if the source has none.
+
+The sample beside each checkbox in Layers shows the source's fill, line and point colours,
+or **…** when they vary. A dot marks a source with an attribute filter. Hover over the sample
+for its description. Both the sample and filter follow Undo and the saved project.
+
+`map.setTiles` can replace `layers` (up to 64 source names on a vector archive or tile template)
+and `styleLayers` (a MapLibre layer array, at most 256 rules and 64 KiB, on vector tiles).
+As with `map.addTiles`, archive styles can be set before the header arrives. They apply
+only to vector tiles. Once an archive is known to hold pictures, `map.setTiles` refuses
+vector styles. You can still clear an earlier choice with `"layers": null, "styleLayers": null`.
+The style takes precedence: `"styleLayers": null` returns to the named layers or, without those,
+the automatic style. An empty style array draws nothing. An omitted setting stays as it was.
+For example, to draw just one source as blue lines:
+`map.setTiles={"index":0,"styleLayers":[{"id":"roads","source-layer":"roads","type":"line","paint":{"line-color":"#156DB2","line-width":3}}]}`.
+
 Tiles load in the background and the map fills in as they arrive, with coarser tiles standing in
 meanwhile; exports and `rustgis-cli` wait for them. On the globe and in other projections the
 tiles are reprojected. From scripts: `map.addTiles`, `map.removeTiles`, `map.setTiles`,

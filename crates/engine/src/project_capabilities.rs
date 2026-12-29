@@ -930,6 +930,7 @@ const COMMAND_CAPABILITIES: &[(&str, CommandCheck)] = &[
     ("layout-profile", command_uses_profile),
     ("layout-section-line", command_uses_section_line),
     ("layout-profile-fills", command_uses_profile_fills),
+    ("layout-section-scale", command_uses_section_scale),
     ("layout-bivariate", command_uses_bivariate),
     ("layout-bivariate-shares", command_uses_bivariate_shares),
     ("layout-text-size", command_uses_text_size),
@@ -967,6 +968,7 @@ const COMMAND_CAPABILITIES: &[(&str, CommandCheck)] = &[
     (super::PARQUET_GEOMETRY_COLUMN, command_uses_parquet_geometry_column),
     ("layout-scale-bar-details", command_uses_scale_bar_details),
     ("dggs-system", command_uses_dggs_system),
+    ("raster-pmtiles-format", command_uses_raster_pmtiles_format),
     (MODEL_LAYER_LISTS, command_needs_layer_lists),
     ("label-weight", command_weighs_labels),
     ("label-obstacles", command_sets_obstacles),
@@ -994,6 +996,7 @@ const COMMAND_CAPABILITIES: &[(&str, CommandCheck)] = &[
     ("layer-tone", command_sets_tone),
     ("layer-tone-mask", command_masks_tone),
     ("tile-resampling", command_resamples_tiles),
+    ("tile-source-style", command_styles_tiles),
     ("tile-mask", command_masks_tiles),
     ("earth-engine-source", command_computes_in_earth_engine),
     ("earth-engine-composite", command_composites_in_earth_engine),
@@ -1631,6 +1634,16 @@ fn command_resamples_tiles(id: &str, params: &Value) -> bool {
             crate::cmd::tiles::resampling(params).ok().flatten() == Some(rustgis_map::raster::Resampling::Nearest)
         }
         "script.run" => params.get("script").and_then(Value::as_str).is_some_and(|s| script_uses(s, command_resamples_tiles)),
+        _ => false,
+    }
+}
+
+/// Old versions already keep the style on a tile layer, but would skip a recorded change
+/// to it, including a reset to the built-in look.
+fn command_styles_tiles(id: &str, params: &Value) -> bool {
+    match id {
+        "map.setTiles" => params.get("layers").is_some() || params.get("styleLayers").is_some(),
+        "script.run" => params.get("script").and_then(Value::as_str).is_some_and(|s| script_uses(s, command_styles_tiles)),
         _ => false,
     }
 }
@@ -2411,6 +2424,34 @@ fn command_uses_section_line(id: &str, params: &Value) -> bool {
             imported_layout_uses(id, params, &["\"Line\"", "\"Path\"", "\"exaggeration\""], uses_section_line)
         }
         "script.run" => params.get("script").and_then(Value::as_str).is_some_and(|s| script_uses(s, command_uses_section_line)),
+        _ => false,
+    }
+}
+
+/// A map frame with a section that has ticks, or a profile at its frame's scale (#5194).
+fn uses_section_scale(e: &rustgis_map::layout::Element) -> bool {
+    match &e.kind {
+        rustgis_map::layout::ElementKind::MapFrame { sections, .. } => sections.iter().any(|s| s.ticks.is_some()),
+        rustgis_map::layout::ElementKind::Profile(p) => p.frame_scale,
+        _ => false,
+    }
+}
+
+/// A layout command that gives a section `ticks` or a profile the `scale` "frame" (#5194), which an
+/// older reader ignores.
+fn command_uses_section_scale(id: &str, params: &Value) -> bool {
+    let ticked = |p: &Value| p.get("ticks").is_some_and(|v| !v.is_null());
+    let scaled = params.get("scale").and_then(Value::as_str).is_some_and(|s| s.trim().eq_ignore_ascii_case("frame"));
+    match id {
+        "layout.addElement" => params.get("kind").and_then(Value::as_str).is_some_and(|k| {
+            k.trim().eq_ignore_ascii_case("section") && ticked(params) || k.trim().eq_ignore_ascii_case("profile") && scaled
+        }),
+        "layout.update" => scaled || params.get("section").is_some_and(ticked),
+        // A layout file, read as each of these commands reads its own (`imported_layout_text`).
+        "layout.import" | "report.existingTemplate" => {
+            imported_layout_uses(id, params, &["\"ticks\"", "\"frame_scale\""], uses_section_scale)
+        }
+        "script.run" => params.get("script").and_then(Value::as_str).is_some_and(|s| script_uses(s, command_uses_section_scale)),
         _ => false,
     }
 }
@@ -3819,6 +3860,15 @@ fn command_uses_dggs_system(id: &str, params: &Value) -> bool {
     })
 }
 
+/// An older exporter would ignore the format and write PNG tiles instead.
+fn command_uses_raster_pmtiles_format(id: &str, params: &Value) -> bool {
+    tool_uses(&["rasterToPmtiles"], id, params, |p| match p.get("format") {
+        None | Some(Value::Null) => false,
+        Some(Value::String(s)) => !s.trim().is_empty() && !s.trim().eq_ignore_ascii_case("PNG"),
+        Some(_) => true,
+    })
+}
+
 /// Whether a saved command runs one of `tools` with parameters `uses` matches: as a tool step,
 /// through `gp.run` or `gp.batch`, or in a script.
 fn tool_uses(tools: &[&str], id: &str, params: &Value, uses: fn(&Value) -> bool) -> bool {
@@ -5026,6 +5076,7 @@ fn layout_capabilities(layouts: &[rustgis_map::layout::Layout]) -> Vec<&'static 
         (elements().any(|e| e.kind.is_profile()), "layout-profile"),
         (elements().any(uses_section_line), "layout-section-line"),
         (elements().any(uses_profile_fills), "layout-profile-fills"),
+        (elements().any(uses_section_scale), "layout-section-scale"),
         (elements().any(is_bivariate), "layout-bivariate"),
         (elements().any(has_bivariate_shares), "layout-bivariate-shares"),
         (elements().any(|e| e.kind.has_custom_text_size()), "layout-text-size"),
@@ -6308,6 +6359,20 @@ mod tests {
         }
     }
 
+    #[test]
+    fn raster_pmtiles_format_is_required_only_beyond_png() {
+        let project = Project::from_json(include_str!("../../../schema/fixtures/raster_pmtiles_format.rgis")).unwrap();
+        assert_eq!(project.models[0].steps[0].params["format"], "WebP");
+        assert_eq!(serde_json::to_value(project).unwrap()["requires"], json!(["raster-pmtiles-format"]));
+        for (format, needs) in [(json!(null), false), (json!(""), false), (json!(" png "), false), (json!(" webp "), true)] {
+            let run = json!({"tool":"Raster to PMTiles","params":{"format":format}});
+            assert_eq!(command_uses_raster_pmtiles_format("gp.run", &run), needs);
+            assert_eq!(command_uses_raster_pmtiles_format("gp.batch", &run), needs);
+            assert_eq!(command_uses_raster_pmtiles_format("script.run", &json!({"script":format!("gp.run {run}")})), needs);
+        }
+        assert!(!command_uses_raster_pmtiles_format("vectorToPmtiles", &json!({"format":"WebP"})));
+    }
+
     /// A grid system other than A5 on A5's tools requires `dggs-system` wherever a run is saved;
     /// A5, blank or none needs nothing, as such a run means the same to an older reader.
     #[test]
@@ -6587,6 +6652,7 @@ mod tests {
     fn an_inline_model_graph_requires_what_its_tool_nodes_do() {
         for (capability, tool, needs, needs_not) in [
             ("dggs-system", "a5Grid", json!({"system": "H3"}), json!({"system": "A5"})),
+            ("raster-pmtiles-format", "rasterToPmtiles", json!({"format":"WebP"}), json!({})),
             ("dggs-system", "a5Aggregate", json!({"system": "Hexagon"}), json!({})),
             ("dggs-system", "A5 Grid", json!({"system": "S2"}), json!({"system": null})),
             ("tabulate-intersection-unit", "tabulateIntersection", json!({"areaUnit": "ac"}), json!({"areaUnit": "km2"})),
@@ -6856,6 +6922,7 @@ mod tests {
             (&[], "overture.add", json!({"theme": "addresses", "tiles": 1})),
             (&["dggs-system"], "a5Grid", json!({"system": "H3"})),
             (&["dggs-system"], "a5Aggregate", json!({"system": "S2"})),
+            (&["raster-pmtiles-format"], "rasterToPmtiles", json!({"format":"WebP"})),
             (&["label-weight"], "labels.placement", json!({"weight": 9})),
             (&["label-obstacles"], "labels.placement", json!({"obstacleWeight": 9})),
             (&[crate::project::HEAT_MAP], "layer.aggregation", json!({"shape": "heatmap"})),
@@ -6889,6 +6956,9 @@ mod tests {
             (&[], "labels.placement", json!({"lineStyle": "simple"})),
             (&[], "labels.placement", json!({"lineStyle": null})),
             (&["tile-resampling"], "map.addTiles", json!({"resampling": "nearest"})),
+            (&["tile-source-style"], "map.setTiles", json!({"layers": ["roads"]})),
+            (&["tile-source-style"], "map.setTiles", json!({"styleLayers": null})),
+            (&[], "map.addTiles", json!({"layers": ["roads"]})),
             (&["tile-mask"], "map.setTiles", json!({"index": 0, "mask": "Countries"})),
             (&["earth-engine-source"], "ee.add", json!({"expression": {"result": "0", "values": {"0": {}}}})),
             (&["earth-engine-source"], "ee.renew", json!({})),
@@ -7076,6 +7146,7 @@ mod tests {
             ),
             (&["layout-profile", "layout-section-line"], "layout.addElement", json!({"kind": "profile", "exaggeration": 5})),
             (&["layout-profile", "layout-profile-fills"], "layout.addElement", json!({"kind": "profile", "fills": {"layer": "Geology"}})),
+            (&["layout-section-scale"], "layout.update", json!({"element": 2, "scale": "frame"})),
             (&["layout-grid-labels-outside"], "layout.addElement", json!({"kind": "grid", "labelPosition": "outside"})),
             (&["layout-grid-step-y"], "layout.addElement", json!({"kind": "grid", "step": 10, "stepY": 5})),
             // Classify by bounds typed by hand (#4074): breaks alone mean manual, and manual alone
