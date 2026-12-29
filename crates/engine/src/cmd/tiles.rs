@@ -519,6 +519,10 @@ pub(crate) fn add_with_metadata_wait(s: &mut Session, p: &Value, metadata_wait: 
             out["zoomed"] = json!(zoomed);
         }
     } else if archive {
+        // Nor on this archive's bounds once its header comes, asked for by the add it replaces.
+        if awaited_view(s).is_some_and(|t| t.url == url) {
+            s.style_view = None;
+        }
         out["zoomed"] = json!(false);
     }
     if let Some(decoded) = decoded_template {

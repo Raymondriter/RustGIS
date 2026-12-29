@@ -20453,6 +20453,14 @@ fn pmtiles_archives_frame_the_map_on_their_bounds() {
         assert_eq!((&r["zoomed"], s.style_view.is_none()), (&json!(false), true), "{command}: {r}");
         assert_eq!(s.map().camera.center, before, "{command}");
     }
+    // Added again so while its header is on its way, it no longer waits to be framed; another does.
+    for (again, waits) in [("slow", false), ("other", true)] {
+        s.run("map.addTiles", &json!({"url": "https://127.0.0.1:9/slow.pmtiles"})).unwrap();
+        s.style_view = Some((s.map().tiles[0].clone(), s.map().camera, s.map().instance_id()));
+        s.run("map.addTiles", &json!({"url": format!("https://127.0.0.1:9/{again}.pmtiles"), "zoom": false})).unwrap();
+        assert_eq!(s.style_view.is_some(), waits, "{again}");
+        s.style_view = None;
+    }
 
     // A world archive leaves the map where it is.
     s.run("map.addTiles", &json!({"url": world.display().to_string()})).unwrap();
@@ -20531,6 +20539,17 @@ fn mbtiles_archives_become_tile_layers() {
     u.run("layer.addDataBytes", &json!({"fileName": "uploaded.mbtiles", "data": b64})).unwrap();
     assert_eq!(u.map().tiles[0].url, "upload:uploaded.mbtiles");
     draws_red(&mut u);
+    // One downloaded keeps the view when asked to, as it says.
+    for (zoom, waits_or_zoomed) in [(json!(false), json!(false)), (Value::Null, json!(true))] {
+        let bounds = rusqlite::Connection::open(&path).unwrap();
+        bounds.execute_batch("DELETE FROM metadata WHERE name = 'bounds'; INSERT INTO metadata VALUES ('bounds', '5,40,10,45');").unwrap();
+        drop(bounds);
+        let bytes = std::sync::Arc::new(std::fs::read(&path).unwrap());
+        let p = json!({"name": "framed"});
+        let read = crate::cmd::raster::ByteRead::default();
+        let r = crate::cmd::raster::add_named_bytes_read(&mut u, &p, "framed.mbtiles".into(), bytes, zoom.as_bool(), read).unwrap();
+        assert_eq!(r["zoomed"], waits_or_zoomed, "{r}");
+    }
 
     // Added as data to a map with layers, it goes on top of them (#808), and draws there.
     let mut w = world();
