@@ -170,6 +170,7 @@ mod table;
 mod textform;
 pub mod theme;
 mod threadsui;
+mod tileformat;
 mod tilelayer;
 mod tilelegend;
 mod tilt_drape;
@@ -5511,6 +5512,9 @@ impl RustGisApp {
         let before = self.session.check_elements_with_page(with_page);
         let out = panes::without_drag_previews(self, !matches!(id, "edit.undo" | "edit.redo"), |app| app.run_inner(id, params));
         self.session.check_elements_with_page(before);
+        if id == "map.selectTiles" && out.is_ok() {
+            graphicformat::picked_tile(self);
+        }
         if id == "labels.lock" && out.is_ok() {
             // Pressed by hand, Lock takes the view as it is: initialise a newly opened project's
             // waits first so only this map's is forgotten, and keep its camera as pressed (#5115).
@@ -5761,6 +5765,10 @@ impl RustGisApp {
             // Profiling or exploring a layer goes over every row of its fields (#5768).
             if let Some(command) = ["data.profile", "data.explore"].into_iter().find(|command| *command == id) {
                 return readjob::run(self, command, params);
+            }
+            // A volume scans its cells, and a layer read in place has its file read (#5183).
+            if id == "raster.measure" && rustgis_engine::cmd::imagery::measure_reads_ahead(&self.session, &params) {
+                return readjob::run(self, "raster.measure", params);
             }
             if id == "layer.sizeBy" {
                 return readjob::run(self, "layer.sizeBy", params);
