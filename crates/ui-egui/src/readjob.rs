@@ -81,6 +81,10 @@ impl Reads {
         };
         self.cancel_where(belongs);
     }
+    /// Feature Cache's Cancel: the fills under way or waiting.
+    pub(crate) fn cancel_fill(&mut self) {
+        self.cancel_where(|a| matches!(a.command, "cache.fill" | "cache.auto") && a.relay.is_none());
+    }
     pub(crate) fn cancel_annotation_grid(&mut self, request: u64) {
         self.cancel_where(|a| {
             a.command == "raster.imageGrid"
@@ -777,6 +781,8 @@ fn called<'a>(command: &str, what: &'a str) -> &'a str {
         (true, "analysis.simulate") => tl_raw!("Simulation"),
         (true, "labels.report") => tl_raw!("Label Report"),
         (true, "layer.sizeBy") => tl_raw!("Size by Field"),
+        (true, "cache.fill" | "cache.auto") => tl_raw!("Fill Cache"),
+        (true, "plugin.prepare") => tl_raw!("Prepare Plugin Environment"),
         (true, "layer.zoomTo") => tl_raw!("Zoom To Layer"),
         (true, "map.zoomFull") => tl_raw!("Full Extent"),
         (true, "layout.frameZoom") => tl_raw!("Zoom Frame"),
@@ -3713,6 +3719,22 @@ mod tests {
         let steps = app.ws.recording.clone().unwrap();
         let step = steps.iter().find(|s| s.command == "layer.sizeBy").expect("recorded");
         assert_eq!(step.params["layer"], json!("towns"));
+    }
+
+    /// Fill Cache runs on the reads' thread, and Feature Cache's Cancel leaves it there (#2008).
+    #[test]
+    fn a_cache_fill_runs_off_the_frame_and_can_be_cancelled() {
+        let mut app = RustGisApp::new(rustgis_engine::Session::new(rustgis_engine::sample::world_project()));
+        app.reads_off_frame = true;
+        let filled = |app: &RustGisApp| app.session.map().layers.iter().any(|l| !l.projected_cache().is_empty());
+        app.run("cache.fill", Value::Null).unwrap();
+        assert!(app.reads.job.is_some() && !filled(&app), "on its thread");
+        app.run("cache.cancel", Value::Null).unwrap();
+        landed(&mut app, 60);
+        assert!(!filled(&app), "cancelled");
+        app.run("cache.auto", json!({"on": true})).unwrap();
+        landed(&mut app, 60);
+        assert!(app.session.auto_cache && filled(&app));
     }
 
     /// A database read in place: it applies a definition query exactly as it reads, and measures

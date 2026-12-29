@@ -1140,7 +1140,8 @@ duplication and nudging have their own [layout shortcuts](layouts.md#layouts).
   version that lost each time, by area, until it is dismissed. **Package for the Field**
   and **Bring Back** carry an area to a phone and its edits back (see [Field Work](field-work.md)).
   **Feature Cache** prepares
-  every layer's geometry for the current projection (Fill, Empty, Cancel, Auto Cache).
+  every layer's geometry for the current projection (Fill, Empty, Cancel, Auto Cache). A fill
+  runs in the background; Cancel stops it after the layer it is on, and turns Auto Cache off.
 - **Settings › Customize** chooses the ribbon's tabs and the Quick Access Toolbar's extra
   buttons. Settings and Help always remain visible. **Help** opens the user guide and the
   **Diagnostic Monitor** (frame rate, draw time, data size).

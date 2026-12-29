@@ -51165,7 +51165,11 @@ fn size_by_and_sync_state_reads_ahead_count_their_rows() {
     s.run("layer.addData", &json!({"path": path, "name": "streams"})).unwrap();
     s.run("edit.addField", &json!({"layer": "streams", "name": "n", "type": "double"})).unwrap();
     s.clear_history();
-    for (command, p) in [("layer.sizeBy", json!({"layer": "streams", "field": "n"})), ("source.syncState", json!({"layer": "streams"}))] {
+    for (command, p) in [
+        ("layer.sizeBy", json!({"layer": "streams", "field": "n"})),
+        ("source.syncState", json!({"layer": "streams"})),
+        ("cache.fill", Value::Null),
+    ] {
         let read = read_ahead(&mut s, command, &p).unwrap().run(&rustgis_analysis::control::Control::new()).unwrap();
         // A value of its own each time, so each edit replaces the rows the read holds.
         s.run("edit.setValue", &json!({"layer": "streams", "row": 0, "field": "name", "value": command.repeat(512)})).unwrap();
@@ -51176,6 +51180,40 @@ fn size_by_and_sync_state_reads_ahead_count_their_rows() {
         assert!(with_read > without, "{command}: the read's rows were counted: {with_read} with it, {without} without");
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Fill Cache run ahead projects every layer on the worker, and the layers take those copies as it
+/// lands rather than making them again (#2008). A cancelled fill lands nothing.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_fill_run_ahead_is_taken_by_the_layers() {
+    use crate::cmd::reads::{prepared, read_ahead, read_land};
+    use crate::cmd::workspace::Filled;
+    use rustgis_analysis::control::Control;
+    use rustgis_map::Shapes;
+    let mut s = world();
+    let stopped = Control::new();
+    stopped.cancel();
+    assert!(read_ahead(&mut s, "cache.auto", &json!({"on": true})).unwrap().run(&stopped).is_err());
+    assert!(!s.auto_cache && s.map().layers.iter().all(|l| l.projected_cache().is_empty()));
+
+    let read = read_ahead(&mut s, "cache.fill", &Value::Null).unwrap().run(&Control::new()).unwrap();
+    let copies = |layers: &[rustgis_map::Layer]| -> Vec<(u32, usize)> {
+        layers
+            .iter()
+            .filter_map(|l| match l.projected_cache() {
+                Shapes::Copies(c) if !c.is_empty() => Some((l.id, c.as_ptr() as usize)),
+                _ => None,
+            })
+            .collect()
+    };
+    assert!(copies(&s.map().layers).is_empty(), "nothing lands before the command runs");
+    let made = copies(&prepared::<Result<Filled, String>>(&read).unwrap().as_ref().unwrap().layers);
+    assert!(made.len() >= 4, "{made:?}");
+    read_land(&mut s, read).unwrap();
+    assert_eq!(copies(&s.map().layers), made, "the worker's copies");
+    // Every layer ready: nothing is left to run ahead.
+    assert!(!read_ahead(&mut s, "cache.fill", &Value::Null).unwrap().reads());
 }
 
 /// A sheet's footer lines its right column up with a legend at the right of the frame, between

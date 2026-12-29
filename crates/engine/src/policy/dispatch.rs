@@ -222,10 +222,20 @@ impl Session {
         }
         let original_params = params;
         // Zooms without params (the ribbon's Full Extent and Zoom To Layer), label commands, Paste
-        // Symbology, tasks and notebooks with null params read as `{}`; other reads still need an
+        // Symbology, tasks, notebooks, Feature Cache's fills and Prepare Plugin Environment with null params read as `{}`; other reads still need an
         // object.
         let null_as_empty = crate::cmd::shown::COMMANDS.contains(&command)
-            || matches!(command, "labels.convert" | "labels.report" | "layer.pasteSymbology" | "task.run" | "notebook.run");
+            || matches!(
+                command,
+                "labels.convert"
+                    | "labels.report"
+                    | "layer.pasteSymbology"
+                    | "task.run"
+                    | "notebook.run"
+                    | "cache.fill"
+                    | "cache.auto"
+                    | "plugin.prepare"
+            );
         let mut params = if null_as_empty && params.is_null() {
             Default::default()
         } else {

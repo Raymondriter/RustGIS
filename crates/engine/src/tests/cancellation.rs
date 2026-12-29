@@ -760,6 +760,9 @@ pub(super) fn long_commands(boundaries: bool, shard: usize, shards: usize) {
     // Automatic size bounds scan the numeric field on that queue too.
     s.run("layer.symbology", &json!({"layer": "Cities", "type": "unique", "field": "name"})).unwrap();
     read(&s, "layer.sizeBy", &json!({"layer": "Cities", "field": "pop_max"}));
+    // Every layer's geometry projected, looking at Cancel between layers (#2008).
+    read(&s, "cache.fill", &Value::Null);
+    read(&s, "cache.auto", &json!({"on": true}));
     // Selecting by radius measures the drawn features of every selectable layer on that queue too.
     read(&s, "select.byRadius", &json!({"lon": 10.0, "lat": 45.0, "radius": 100_000}));
     // Attribute selection and filtered Select All / Switch Selection evaluate queries and display

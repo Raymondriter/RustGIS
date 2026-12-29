@@ -5750,6 +5750,15 @@ impl RustGisApp {
             if id == "layer.sizeBy" {
                 return readjob::run(self, "layer.sizeBy", params);
             }
+            // Preparing every layer's geometry goes over all of it, and a plugin's Python and
+            // packages are downloaded: on that thread too, with Cancel (#2008).
+            if let Some(command) = ["cache.fill", "cache.auto", "plugin.prepare"].into_iter().find(|command| *command == id) {
+                return readjob::run(self, command, params);
+            }
+            // The ribbon's Cancel stops the fill it was pressed for as well as the automatic ones.
+            if id == "cache.cancel" {
+                self.reads.cancel_fill();
+            }
             // A line of sight over a raster read in place reads its file along the line (#4597).
             if id == "analysis.lineOfSight" && rustgis_engine::cmd::workflows::line_of_sight_reads_ahead(&self.session, &params) {
                 return readjob::run(self, "analysis.lineOfSight", params);

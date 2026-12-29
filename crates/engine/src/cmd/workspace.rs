@@ -455,9 +455,10 @@ pub fn commands() -> Vec<C> {
         .params(r#"{"name": offline area}"#),
         // Feature cache.
         C::new("cache.fill", "Fill Cache", "Data › Feature Cache", |s, _| {
-            let n = fill_cache(s);
+            let n = land_fill(s)?;
             Ok(json!({"cached": n}))
         }).roles(&[]).effects(crate::policy::Effects::NONE)
+        .read_ahead(FILLING, false, |s, _, _| Ok(fill_ahead(s).into()))
         .view(),
         C::new("cache.empty", "Empty Cache", "Data › Feature Cache", |s, _| {
             let mut n = 0;
@@ -473,26 +474,81 @@ pub fn commands() -> Vec<C> {
         // The Shapefile index cache on disk, shared by every project (#1259). Command search,
         // scripts and the CLI run it; it has no ribbon button.
         C::new("cache.emptyIndexes", "Empty Index Cache", "Data › Shapefile Index Cache", empty_indexes).roles(&[]).effects(crate::policy::Effects::NONE.with(crate::policy::Effect::Files)).view(),
-        // A fill runs to the end in one go (it's quick); cancelling stops the automatic fills
-        // that follow projection changes.
+        // Stops the automatic fills that follow projection changes; a fill under way has a Cancel of
+        // its own in the status bar.
         C::new("cache.cancel", "Cancel Caching", "Data › Feature Cache", |s, _| {
             s.auto_cache = false;
             Ok(Value::Null)
         }).roles(&[]).effects(crate::policy::Effects::NONE)
         .view(),
         C::new("cache.auto", "Auto Cache", "Data › Feature Cache", |s, p| {
-            s.auto_cache = b(p, "on").unwrap_or(!s.auto_cache);
-            if s.auto_cache {
-                fill_cache(s);
+            let on = b(p, "on").unwrap_or(!s.auto_cache);
+            if on {
+                land_fill(s)?;
             }
+            s.auto_cache = on;
             Ok(json!({"autoCache": s.auto_cache}))
         }).roles(&[]).effects(crate::policy::Effects::NONE)
+        .read_ahead(FILLING, false, |s, p, _| {
+            let on = b(p, "on").unwrap_or(!s.auto_cache);
+            Ok(on.then(|| fill_ahead(s)).flatten().into())
+        })
         .view()
         .params(r#"{"on"?: bool}"#),
     ]
 }
 
-/// Fills every layer's projected geometry cache.
+/// What a fill is called while it runs.
+const FILLING: &str = "Fill Cache";
+
+/// The layers [`fill_ahead`] projected: copies of the session's, which share their rows. A layer
+/// with the same geometry takes the copy one of them holds, so they are kept until the fill lands.
+pub(crate) struct Filled {
+    pub(crate) layers: Vec<rustgis_map::Layer>,
+    /// Counts the rows the copies read as held, for Undo's memory.
+    _retained: crate::undo_memory::ReadRows,
+}
+
+/// Projects the layers a fill would, on the thread that runs the read: `None` when every layer is
+/// ready. It looks at Cancel between layers, each projected in one go, as drawing it does.
+fn fill_ahead(s: &Session) -> Option<super::reads::ReadWork> {
+    let mut maps = Vec::new();
+    let mut pieces = Vec::new();
+    for m in &s.project.maps {
+        let key = m.projection.code();
+        let layers: Vec<_> = m.layers.iter().filter(|l| !l.is_raster() && !l.is_cached(&key)).cloned().collect();
+        pieces.extend(layers.iter().flat_map(|l| l.dataset.features.pieces()));
+        if !layers.is_empty() {
+            maps.push((m.flat(), key, layers));
+        }
+    }
+    if maps.is_empty() {
+        return None;
+    }
+    let retained = s.undo_memory.readers().retain(pieces);
+    Some(super::reads::ahead(FILLING, FILLING.into(), move || {
+        rustgis_data::progress::begin(maps.iter().map(|(.., layers)| layers.len()).sum());
+        let mut filled = Filled { layers: Vec::new(), _retained: retained };
+        for (flat, key, layers) in maps {
+            for mut layer in layers {
+                rustgis_data::progress::check().map_err(|e| e.to_string())?;
+                layer.projected_in(&flat, &key);
+                filled.layers.push(layer);
+                rustgis_data::progress::step(1).map_err(|e| e.to_string())?;
+            }
+        }
+        Ok::<_, String>(filled)
+    }))
+}
+
+/// [`fill_cache`], with what [`fill_ahead`] projected when the app ran it first.
+fn land_fill(s: &mut Session) -> Result<usize, String> {
+    let _filled = super::reads::take::<Result<Filled, String>>(s, FILLING).transpose()?;
+    Ok(fill_cache(s))
+}
+
+/// Fills every layer's projected geometry cache. After a change of projection it runs with the
+/// command: drawing the next frame projects the same layers on the same thread.
 pub(crate) fn fill_cache(s: &mut Session) -> usize {
     let mut n = 0;
     for m in &mut s.project.maps {
