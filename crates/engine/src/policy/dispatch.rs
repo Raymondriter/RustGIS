@@ -368,9 +368,12 @@ impl Session {
         };
         // A project's import makes a map of its own: the user's own lands whichever map is shown by
         // then, as a tool's project-wide output does, with every other check of its owner (#3120).
-        // An open replaces every map, field-package rows are project-wide, and sign-in owns no map.
-        let project_wide =
-            matches!(command, "project.importQgis" | "project.open" | "offline.keepRows" | "ee.signIn") && owner.native_tool_owner();
+        // An open replaces every map, field-package rows and
+        // Feature Cache's fills are project-wide, and sign-in and a plugin's environment own no map.
+        let project_wide = matches!(
+            command,
+            "project.importQgis" | "project.open" | "offline.keepRows" | "ee.signIn" | "cache.fill" | "cache.auto" | "plugin.prepare"
+        ) && owner.native_tool_owner();
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             self.with_deferred_downloads(|s| {
                 s.command_epilogue(command, &params, |s| {

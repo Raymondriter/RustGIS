@@ -204,6 +204,16 @@ fn run_uv(uv: &Path, args: &[&std::ffi::OsStr], progress: &mut dyn FnMut(&str)) 
     run_uv_in(&plugins_dir()?.join("tools"), uv, args, progress)
 }
 
+/// Once the run was cancelled, stops `child` and what it started, and says it was.
+fn stop_if_cancelled(child: &mut std::process::Child) -> Result<(), String> {
+    rustgis_data::progress::check().map_err(|e| {
+        crate::process::kill_tree(child);
+        let _ = child.kill();
+        let _ = child.wait();
+        e.to_string()
+    })
+}
+
 /// [`run_uv`], with its Pythons and cache in the folder `tools`.
 fn run_uv_in(tools: &Path, uv: &Path, args: &[&std::ffi::OsStr], progress: &mut dyn FnMut(&str)) -> Result<(), String> {
     let mut c = Command::new(uv);
@@ -222,6 +232,13 @@ fn run_uv_in(tools: &Path, uv: &Path, args: &[&std::ffi::OsStr], progress: &mut 
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         c.creation_flags(CREATE_NO_WINDOW);
+    }
+    // A run with a Cancel has a group of its own, so that Cancel stops what uv started too. Without
+    // one (`rustgis-cli`) it stays in the terminal's, whose Ctrl+C reaches it.
+    #[cfg(unix)]
+    if rustgis_data::progress::current().is_some() {
+        use std::os::unix::process::CommandExt;
+        c.process_group(0);
     }
     let mut child = c.spawn().map_err(|e| format!("couldn't start uv ({e})"))?;
     // Standard output is drained on a thread, so a full pipe can't stall uv.
@@ -242,44 +259,51 @@ fn run_uv_in(tools: &Path, uv: &Path, args: &[&std::ffi::OsStr], progress: &mut 
     // What it reports is read on a thread of its own, so Cancel stops a uv that says nothing for a
     // while (a long download).
     let (said, lines) = std::sync::mpsc::channel();
-    let err = child.stderr.take().map(|err| {
-        std::thread::Builder::new().name("rustgis-uv-report".into()).spawn(move || {
-            for line in BufReader::new(err).lines().map_while(Result::ok) {
-                if said.send(line).is_err() {
-                    break;
-                }
+    let report = std::sync::Arc::new(std::sync::Mutex::new(child.stderr.take()));
+    let take = |report: &std::sync::Mutex<Option<std::process::ChildStderr>>| {
+        report.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take()
+    };
+    let theirs = report.clone();
+    let reader = std::thread::Builder::new().name("rustgis-uv-report".into()).spawn(move || {
+        for line in take(&theirs).into_iter().flat_map(|err| BufReader::new(err).lines().map_while(Result::ok)) {
+            if said.send(line).is_err() {
+                break;
             }
-        })
-    });
-    if let Some(Err(e)) = err {
-        let _ = child.kill();
-        let _ = child.wait();
-        return Err(format!("couldn't run uv: the system refused a thread to read its report on ({e})"));
-    }
-    let mut last = std::collections::VecDeque::new();
-    loop {
-        use std::sync::mpsc::RecvTimeoutError;
-        if let Err(e) = rustgis_data::progress::check() {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(e.to_string());
         }
-        let line = match lines.recv_timeout(std::time::Duration::from_millis(100)) {
-            Ok(line) => line,
-            Err(RecvTimeoutError::Timeout) => continue,
-            Err(RecvTimeoutError::Disconnected) => break,
-        };
+    });
+    let mut last = std::collections::VecDeque::new();
+    let mut heard = |line: String| {
         let line = line.trim().chars().take(500).collect::<String>();
         if line.is_empty() {
-            continue;
+            return;
         }
         progress(&line);
         last.push_back(line);
         if last.len() > 5 {
             last.pop_front();
         }
+    };
+    if reader.is_err() {
+        // The system refused the thread: read here instead, looking at Cancel only when uv says
+        // something, as waiting for its next line can't be interrupted.
+        for line in take(&report).into_iter().flat_map(|err| BufReader::new(err).lines().map_while(Result::ok)) {
+            stop_if_cancelled(&mut child)?;
+            heard(line);
+        }
     }
-    let status = child.wait().map_err(|e| e.to_string())?;
+    let status = loop {
+        stop_if_cancelled(&mut child)?;
+        use std::sync::mpsc::RecvTimeoutError;
+        match lines.recv_timeout(std::time::Duration::from_millis(100)) {
+            Ok(line) => heard(line),
+            Err(RecvTimeoutError::Timeout) => {}
+            // It says no more, but may still run: a wrapper that closed its report.
+            Err(RecvTimeoutError::Disconnected) => match child.try_wait().map_err(|e| e.to_string())? {
+                Some(status) => break status,
+                None => std::thread::sleep(std::time::Duration::from_millis(20)),
+            },
+        }
+    };
     if let Some(t) = out {
         let _ = t.join();
     }
@@ -385,21 +409,48 @@ pub fn remove(id: &str) -> Result<(), String> {
 mod tests {
     use super::*;
 
-    /// Cancel stops a uv that reports nothing, as during a long download (#2008).
+    /// Cancel stops a uv that reports nothing, as during a long download, one that closed its
+    /// report, and what it started (#2008).
     #[test]
-    fn cancel_stops_a_silent_uv() {
-        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let _probe = rustgis_data::progress::also_stop_when(stop.clone());
-        let started = std::time::Instant::now();
-        let pressed = std::thread::Builder::new()
-            .spawn(move || {
-                std::thread::sleep(std::time::Duration::from_millis(200)); // test-wait: Cancel is pressed while it runs
-                stop.store(true, std::sync::atomic::Ordering::Relaxed);
-            })
-            .unwrap();
-        let ended = run_uv_in(Path::new("/tmp"), Path::new("/bin/sleep"), &["60".as_ref()], &mut |_| {});
-        assert_eq!(ended.unwrap_err(), rustgis_data::DataError::Cancelled.to_string());
-        assert!(started.elapsed() < std::time::Duration::from_secs(30), "it didn't wait for the program");
-        pressed.join().unwrap();
+    fn cancel_stops_a_silent_uv_and_what_it_started() {
+        // Runs `script` as uv, with Cancel pressed once it wrote the file `started`: how it ended.
+        let cancelled = |name: &str, script: &str| {
+            let dir = std::env::temp_dir().join(format!("rustgis-uv-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let _probe = rustgis_data::progress::also_stop_when(stop.clone());
+            let started = dir.join("started");
+            let pressed = std::thread::Builder::new()
+                .spawn(move || {
+                    let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
+                    while !started.exists() && std::time::Instant::now() < end {
+                        std::thread::sleep(std::time::Duration::from_millis(5)); // test-wait: the program says it runs by a file
+                    }
+                    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+                })
+                .unwrap();
+            let script = format!("cd '{}'; {script}", dir.display());
+            let ended = run_uv_in(&dir, Path::new("/bin/sh"), &["-c".as_ref(), script.as_ref()], &mut |_| {});
+            pressed.join().unwrap();
+            (dir, ended)
+        };
+        let began = std::time::Instant::now();
+        for (name, script) in [
+            ("silent", "sleep 60 & echo $! > pid; mv pid started; wait"),
+            ("closed", "exec 2>&-; sleep 60 & echo $! > pid; mv pid started; wait"),
+        ] {
+            let (dir, ended) = cancelled(name, script);
+            assert_eq!(ended.unwrap_err(), rustgis_data::DataError::Cancelled.to_string(), "{name}");
+            let pid = std::fs::read_to_string(dir.join("started")).unwrap();
+            let runs = || Command::new("/bin/kill").args(["-0", pid.trim()]).stderr(Stdio::null()).status().unwrap().success();
+            let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            while runs() && std::time::Instant::now() < end {
+                std::thread::sleep(std::time::Duration::from_millis(5)); // test-wait: the system reaps the stopped child
+            }
+            assert!(!runs(), "{name}: what it started still runs");
+            let _ = std::fs::remove_dir_all(dir);
+        }
+        assert!(began.elapsed() < std::time::Duration::from_secs(50), "it didn't wait for the programs");
     }
 }

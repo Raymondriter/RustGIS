@@ -1934,9 +1934,13 @@ impl ReduceRun {
         // the summary is in their grid, so it is said of it too.
         let mut lost: Vec<rustgis_data::loss::Note> = Vec::new();
         rustgis_data::progress::begin(self.steps.len());
-        for (n, &i) in self.steps.iter().enumerate() {
-            // Counts the slice before, and looks at the Cancel of the run it is part of.
-            rustgis_data::progress::step(usize::from(n > 0)).map_err(|e| e.to_string())?;
+        // Each slice counted, once read, for the pane and for the run it is part of.
+        let count = || {
+            done.fetch_add(1, Ordering::Relaxed);
+            rustgis_data::progress::step(1).map_err(|e| e.to_string())
+        };
+        for &i in &self.steps {
+            rustgis_data::progress::check().map_err(|e| e.to_string())?;
             if cancel.load(Ordering::Relaxed) {
                 return Err("cancelled".into());
             }
@@ -1950,7 +1954,7 @@ impl ReduceRun {
                     // lowers the counts (and the step after it still sets the grid).
                     None => {
                         unwritten += 1;
-                        done.fetch_add(1, Ordering::Relaxed);
+                        count()?;
                         continue;
                     }
                 },
@@ -1988,7 +1992,7 @@ impl ReduceRun {
                     totals.add(c, f64::from(*v));
                 }
             }
-            done.fetch_add(1, Ordering::Relaxed);
+            count()?;
         }
         let first = first.ok_or_else(|| {
             if unwritten > 0 {

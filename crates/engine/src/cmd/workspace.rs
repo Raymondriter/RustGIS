@@ -559,9 +559,19 @@ fn land_fill(s: &mut Session) -> Result<usize, String> {
         filled.layers.retain(|copy| {
             s.project.maps.iter().any(|m| {
                 copy.is_cached(&m.projection.code())
-                    && m.layers.iter().any(|l| !l.is_raster() && l.dataset.features.shares_geometry(&copy.dataset.features))
+                    && m.layers.iter().any(|l| {
+                        !l.is_raster()
+                            && l.dataset.coord_crs() == copy.dataset.coord_crs()
+                            && l.dataset.features.shares_geometry(&copy.dataset.features)
+                    })
             })
         });
+        for m in &mut s.project.maps {
+            let key = m.projection.code();
+            for l in m.layers.iter_mut().filter(|l| !l.is_raster()) {
+                filled.layers.iter().for_each(|copy| l.take_own_extents(copy, &key));
+            }
+        }
     }
     let n = fill_cache(s);
     // Held until the layers have taken its copies.
