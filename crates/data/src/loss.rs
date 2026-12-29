@@ -947,6 +947,12 @@ loss_codes! {
         "The time zone set on a date-time field was left out of a file, copy or shared item, which holds the clock times as written: a program that reads them as UTC takes them for other moments.",
         "Tell whoever uses the file which time zone its times are in, or share a project, which keeps the setting. An export to PostGIS writes the moments themselves."
     ),
+    ApproximatedPictured => (
+        "approximated.pictured",
+        Approximated,
+        "Part of a page, or all of it, was drawn as pictures and not vectors, because its vectors would pass the size a page's content may come to (256 MB, or 64 MB in the browser).",
+        "Zoom in or hide layers with very many features to keep the vectors, or raise the dpi for sharper pictures."
+    ),
     ApproximatedPdfFont => (
         "approximated.pdf-font",
         Approximated,

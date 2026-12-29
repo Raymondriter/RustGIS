@@ -1315,6 +1315,14 @@ A map or feature service layer's own symbology was drawn otherwise than the serv
 
 **What to do:** Check the layer against the service's own map, and set its symbology by hand (Symbology pane) where it matters; the notice lists what was drawn otherwise.
 
+### `approximated.pictured` { #approximated.pictured }
+
+Part of a page, or all of it, was drawn as pictures and not vectors, because its vectors would pass the size a page's content may come to (256 MB, or 64 MB in the browser).
+
+**Where you see it:** a PDF of the map (`share.exportMap` to a `.pdf`, Print Map), which is then one picture, at a lower dpi when the picture would pass 8,192 pixels a side; a PDF or SVG of a layout, and a PDF of a report or a presentation, for the map frames or pages that are too large. The notice gives the dpi of the map's picture, or names the elements and pages.
+
+**What to do:** Zoom in or hide layers with very many features to keep the vectors, or raise the dpi for sharper pictures.
+
 ### `approximated.pdf-font` { #approximated.pdf-font }
 
 PDF text may be drawn with a substitute font, or not drawn, because a font the page chooses can't be read or isn't in the file.

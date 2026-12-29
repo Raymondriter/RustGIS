@@ -45856,6 +45856,31 @@ fn a_pdf_says_which_faces_it_sets_in_outlines() {
     assert!(eleven[0].contains("Face 10 (") && !eleven[0].contains("Face 11") && eleven[0].ends_with(", and 1 more"), "{eleven:?}");
 }
 
+/// A map too large to keep as vectors is one picture in its PDF, at the most dpi a canvas holds,
+/// said with that dpi and the loss's code; one that fits says nothing (#2008).
+#[test]
+fn a_map_pdf_past_the_drawing_limit_is_one_picture_and_says_so() {
+    use rustgis_data::loss::LossCode;
+    let mut s = world();
+    let path = std::env::temp_dir().join(format!("rustgis-map-pictured-{}.pdf", std::process::id()));
+    // 3000 points at 300 dpi would be 9375 pixels.
+    let p = json!({"path": path, "width": 3000, "height": 100, "dpi": 300});
+    let mark = s.notice_mark();
+    s.run("share.exportMap", &p).unwrap();
+    assert!(!s.notices_since(mark).iter().any(|n| n.loss() == Some(LossCode::ApproximatedPictured)));
+
+    let mark = s.notice_mark();
+    rustgis_render::testing::with_drawing_limit(200, || s.run("share.exportMap", &p)).unwrap();
+    let said: Vec<_> = s.notices_since(mark).iter().filter(|n| n.loss() == Some(LossCode::ApproximatedPictured)).collect();
+    assert_eq!(said.len(), 1);
+    assert!(said[0].text.contains("one picture at 262 dpi"), "{}", said[0].text);
+    let pdf = std::fs::read(&path).unwrap();
+    let width =
+        String::from_utf8_lossy(&pdf).split("/Width ").nth(1).and_then(|t| t.split_whitespace().next()?.parse::<u32>().ok()).unwrap();
+    assert!((8000..=rustgis_render::MAX_SIDE).contains(&width), "{width}");
+    let _ = std::fs::remove_file(path);
+}
+
 #[test]
 fn a_pdf_says_which_frames_and_pages_it_draws_as_pictures() {
     let mut s = Session::new(Project::default());
@@ -45865,6 +45890,8 @@ fn a_pdf_says_which_frames_and_pages_it_draws_as_pictures() {
     // "Main" pictured on two pages is one element; another element named "Main" is a second.
     let frames = [(3, "Inset".to_string()), (1, "Main".to_string()), (1, "Main".to_string()), (7, "Main".to_string())];
     crate::cmd::layout::pictured_notices(&mut s, &frames, &[2, 5]);
+    let coded = |n: &crate::Notice| n.loss() == Some(rustgis_data::loss::LossCode::ApproximatedPictured);
+    assert!(s.notices_since(mark).iter().all(coded));
     let said: Vec<&str> = s.notices_since(mark).iter().map(|n| n.text.as_str()).collect();
     assert_eq!(said.len(), 2, "one notice for each kind: {said:?}");
     // Each frame once, however many pages it was pictured on.

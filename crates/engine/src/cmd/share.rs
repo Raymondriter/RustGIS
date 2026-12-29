@@ -67,7 +67,7 @@ pub fn commands() -> Vec<C> {
         }).inputs(map_inputs).roles(&[]).effects(crate::policy::Effects::NONE.with(crate::policy::Effect::Files))
             .export("Export Map", map_work)
         .view()
-            .params(r#"{"path": "*.png|*.tif|*.tiff|*.pdf (one page of the view's size, as vectors, with rasters and tiles at the dpi)", "width"?: "points (pixels at 96 dpi), the view fitted in it", "height"?: "points (pixels at 96 dpi)", "dpi"?: "48..600 (default 96)", "fit"?: "true to lower the dpi until a side fits 8192 pixels, saying so", "cog"?: "true for a cloud-optimised GeoTIFF"}"#),
+            .params(r#"{"path": "*.png|*.tif|*.tiff|*.pdf (one page of the view's size, as vectors, with rasters and tiles at the dpi)", "width"?: "points (pixels at 96 dpi), the view fitted in it", "height"?: "points (pixels at 96 dpi)", "dpi"?: "48..600 (default 96)", "fit"?: "true to lower the dpi until a side fits 8192 pixels, saying so (does nothing for a PDF)", "cog"?: "true for a cloud-optimised GeoTIFF"}"#),
         C::new("share.exportLayer", "Export Features", "Publish › Output", |s, p| super::exports::write_here(s, p, "share.exportLayer")).inputs(layer_inputs).roles(&[]).effects(crate::policy::Effects::NONE.with(crate::policy::Effect::Files))
             .export("Export Features", layer_work)
             .view()
@@ -678,7 +678,7 @@ fn export_view(
     View { width: w, height: h, pixels_per_point: ppp, camera, sky: false }
 }
 
-/// `view` of `map` on one PDF page called `name`: the page is the view's shape at 96 points per
+/// `view` of `map` on one PDF page named after the map: the page is the view's shape at 96 points per
 /// inch of screen, kept as vectors with what is pixels by nature drawn at the view's resolution.
 /// With what it couldn't keep so, to say of the file at `path`.
 fn pdf_of(map: &mut rustgis_map::Map, view: &View, path: &str, limit: &Limit) -> Result<(Vec<u8>, Option<Note>), String> {
@@ -698,10 +698,13 @@ fn pdf_of(map: &mut rustgis_map::Map, view: &View, path: &str, limit: &Limit) ->
         // Said once the picture is drawn. The budget counts the drawing's pictures (rasters,
         // tiles) as well as its shapes.
         let (mb, items) = (rustgis_render::vector::MAX_COST >> 20, rustgis_render::vector::MAX_ITEMS / 1_000_000);
-        said = Some(Note::plain(format!(
-            "{path}: the map is drawn as one picture at {:.0} dpi, not vectors: kept as vectors, it would pass the drawing limit ({mb} MB or {items} million items)",
-            view.pixels_per_point * 96.0
-        )));
+        said = Some(Note::loss(
+            LossCode::ApproximatedPictured,
+            format!(
+                "{path}: the map is drawn as one picture at {:.0} dpi, not vectors: kept as vectors, it would pass the drawing limit ({mb} MB or {items} million items)",
+                view.pixels_per_point * 96.0
+            ),
+        ));
         rustgis_render::pdf::Page::new(&pm, w, h)
     } else {
         rustgis_render::pdf::Page::drawing(drawing, w, h)
